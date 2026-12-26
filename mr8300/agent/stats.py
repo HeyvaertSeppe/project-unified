@@ -115,6 +115,10 @@ class Stats:
         return {"up": bool(w.get("up")) and bool(a), "ip": a.get("address", ""), "mask": a.get("mask", 32), "gateways": gw,
                 "dns": dns, "uptime": w.get("uptime", 0) if w.get("up") else 0, "v6": v6, "device": w.get("l3_device", "")}
 
+    def route(self, ip):
+        """The device through which this address is reached."""
+        return ((jout("ip", "-j", "route", "get", ip) or [{}])[0] or {}).get("dev", "")
+
     def ping(self, target="1.1.1.1"):
         """One ping; the last 20 make the latency and loss that UniFi shows."""
         m = re.search(r"time=([\d.]+)", out("ping", "-c", "1", "-W", "2", target, timeout=5))

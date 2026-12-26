@@ -26,8 +26,11 @@ import takeover
 
 LOG = logging.getLogger("gateway")
 DIR = os.environ.get("GATEWAY_STATE", "/etc/gateway/state")
+SOFTWARE = "/etc/ap-version"
 UOW = os.environ.get("GATEWAY_UOW", "/etc/unifi-openwrt/state/state.json")
 CONFIRM = 150          # seconds in which the controller must answer after a change, else the change is undone
+AGAIN = (600, 3600, 86400)           # settings that were refused are tried again after so many seconds; the last one goes on
+CUT = (600, 3600, float("inf"))     # and those that cut off the controller, which costs some minutes of network, only so often
 TRIAL = 300            # the same for a change on the page: in which the page must be opened again
 SILENT = 180           # the controller is silent: look where the access point half has found it
 FIRMWARE = "6.0.17.36539"
@@ -51,7 +54,8 @@ def overlap(ip, mask, nets):
 class Agent:
     def __init__(self, system=None, directory=DIR):
         self.dir, self.applier, self.stats, self.check = directory, apply.Applier(system or apply.System()), stats.Stats(), check.Check()
-        self.s = {"key": inform.DEFAULT_KEY, "cfgversion": "?", "inform_url": "", "refused": "", "start": {}, "takeover": "", "clone": True, "test": None}
+        self.s = {"key": inform.DEFAULT_KEY, "cfgversion": "?", "inform_url": "", "refused": "", "start": {}, "takeover": "", "clone": True, "test": None,
+                  "why": "", "tries": 0, "waiting": False, "software": ""}
         self.load()
         self.contact, self.notes, self.error, self.recent = "starting", [], None, Recent()
         self.pending = None       # (deadline, configuration, version) of a change by UniFi that is not confirmed yet
@@ -60,8 +64,13 @@ class Agent:
         self.doing, self.wait_t, self.hello_until, self.links = "", 0, 0, {}
         self.answered = time.monotonic()
         self.ping_t = self.ddns_t = 0
-        self.ddns_last, self.interval = {}, 10
+        self.ddns_last, self.interval, self.mute = {}, 10, False
         self.plan = self.read_json("takeover.json")
+        self.again, now = 0, stats.read(SOFTWARE)
+        if self.s["software"] != now:       # what an older version could not do, this one may
+            self.s.update(software=now, refused="", why="", tries=0)
+        if self.s["refused"]:               # why UniFi still says "Getting Ready"; and a restart is a reason to try once more
+            self.error, self.again, self.s["tries"] = self.s["why"] or None, time.monotonic() + AGAIN[0], 0
 
     # -- state ----------------------------------------------------------------------------------------------------
     def read_json(self, n):
@@ -110,10 +119,15 @@ class Agent:
         return self.s["key"] != inform.DEFAULT_KEY
 
     @property
+    def own(self):
+        """UniFi's settings are in use, or were."""
+        return os.path.exists(os.path.join(self.dir, "unifi.json"))
+
+    @property
     def stage(self):
-        if self.adopted:
+        if self.adopted and (self.own or not self.s["waiting"]):
             return "unifi"
-        if os.path.exists(os.path.join(self.dir, "unifi.json")):
+        if self.own:
             return "left"           # removed from UniFi: it works on with the last settings, so that the internet stays
         return self.s["takeover"] if self.s["takeover"] in ("active", "armed") else "ready" if self.plan and self.s["takeover"] != "done" else "start"
 
@@ -122,8 +136,12 @@ class Agent:
         got = self.read_json("unifi.json")
         if got:
             return got
-        if self.plan and self.s["takeover"] == "active":
-            return setup.config(self.plan, self.ports)
+        if self.s["takeover"] == "active":
+            got = self.read_json("waiting.json") if self.adopted and self.s["waiting"] else None
+            if got:
+                return got
+            if self.plan:
+                return setup.config(self.plan, self.ports)
         return setup.config(dict(self.s.get("start") or {}, test=self.s.get("test")), self.ports)
 
     # -- configuration --------------------------------------------------------------------------------------------
@@ -140,7 +158,7 @@ class Agent:
         self.applier.confirm()
         if stats.read("/tmp/firewall.err"):
             apply.run([apply.LIB + "firewall.sh"])      # at boot the ports were not there yet, so the fast path did not load
-        if self.s["takeover"] == "active" and not self.adopted:
+        if self.s["takeover"] == "active":
             self.hello_until = time.monotonic() + 180
 
     def reload(self):
@@ -160,7 +178,7 @@ class Agent:
         self.reload()
         self.error = None
         self.hello_until = time.monotonic() + 600
-        LOG.info("took over the settings of %s", self.plan["from"]["name"] or "the old gateway")
+        LOG.info("took over the settings of %s", self.plan and self.plan["from"]["name"] or "the old gateway")
 
     def back(self):
         self.s["takeover"] = "ready"
@@ -184,34 +202,60 @@ class Agent:
             except (OSError, ValueError):
                 pass
 
-    def provision(self, raw, version):
-        cfg = json.loads(raw) if isinstance(raw, str) else raw
-        if version == self.s.get("refused"):
-            return
-        w = self.stats.wan()
+    def outside(self, nets):
+        """The one of these networks that the controller is in, when it is reached through the internet port. The box is then still behind the old
+        gateway: with these settings it would look for the controller on its own side, and never find it."""
         host = urllib.parse.urlsplit(self.s["inform_url"]).hostname or ""
         try:
-            nets = [n for _, n, _ in apply.build(cfg, self.ports)[2]["lan"]]
-            clash = overlap(w["ip"], w["mask"], nets) if w["ip"] else None
-            if clash and re.match(r"^[\d.]+$", host) and ipaddress.ip_address(host) in clash.network:
-                # UniFi is reached through the internet port, and these settings would put its network on the other side
-                self.error = ("UniFi sent settings with the network %s, but that is the network that the internet port is in now. This box does the work of your present "
-                              "gateway only when it has its place: connect the internet port to the modem and LAN 1 to your network. Only trying it, in a site of its own? "
-                              "Give the network of that site another address in UniFi, for example 10.88.0.1/24." % clash.network)
-                if version != self.s.get("clash"):
-                    LOG.error("%s", self.error)
-                    self.s["clash"] = version
-                return
+            ip = ipaddress.ip_address(socket.gethostbyname(host))
+        except (OSError, ValueError):
+            return None
+        w = self.stats.wan()
+        net = next((n for n in nets if ip in n.network), None)
+        return net if net and w["device"] and self.stats.route(str(ip)) == w["device"] else None
+
+    def provision(self, raw, version):
+        """Use the settings that UniFi sent. -> whether they were loaded; the controller must still answer after that."""
+        if version == self.s["refused"] and time.monotonic() < self.again:
+            return False
+        try:
+            cfg = json.loads(raw) if isinstance(raw, str) else raw
+            front = self.outside([n for _, n, _ in apply.build(cfg, self.ports)[2]["lan"]])
+            if front:
+                self.wait_for_place(cfg, version, front.network)
+                return False
             self.notes = self.applier.apply(cfg, self.ports)
         except ValueError as exc:
             LOG.error("settings %s from UniFi are not used: %s", version, exc)
-            self.error = str(exc)
-            self.s["refused"] = version
-            self.save()
-            return
+            self.refuse(version, "The settings from UniFi are not in use: %s." % str(exc).rstrip("."), AGAIN)
+            return False
+        except Exception as exc:
+            LOG.exception("settings %s from UniFi are not used", version)
+            self.refuse(version, "The settings from UniFi are not in use, because of a mistake in this software: %r." % exc, AGAIN)
+            return False
         for n in self.notes:
             LOG.warning("%s", n)
         self.pending = (time.monotonic() + CONFIRM, cfg, version)
+        return True
+
+    def refuse(self, version, why, when):
+        """Keep the former settings, remember why, and try again later: what was wrong may have passed."""
+        n = min(self.s["tries"] if version == self.s["refused"] else 0, len(when) - 1)
+        self.again = time.monotonic() + when[n]
+        self.s.update(refused=version, why=why, tries=n + 1)
+        self.error = why
+        self.save()
+
+    def wait_for_place(self, cfg, version, net):
+        self.error = ("UniFi sent its settings, but they are not in use yet: the controller is in the network %s, and this router still reaches it through its Internet port. "
+                      "So it is still behind another gateway. Its settings come into use when it has that gateway's place: put the cable of the modem in the Internet port, and "
+                      "your network in LAN 1. Only trying it, in a site of its own? Give the network of that site another address in UniFi, for example 10.88.0.1/24." % net)
+        if version != self.s.get("clash"):
+            LOG.error("%s", self.error)
+            self.write("waiting.json", cfg)
+            self.s.update(clash=version, waiting=True, refused="", why="", tries=0)
+            self.links["wan"] = stats.read("/sys/class/net/%s/carrier" % self.ports["wan"], "0")
+            self.save()
 
     def confirm(self):
         """The controller answered after a change: keep it."""
@@ -220,7 +264,8 @@ class Agent:
             self.pending = None
             self.applier.confirm()
             self.write("unifi.json", cfg)
-            self.s.update(cfgversion=version, refused="")
+            self.s.update(cfgversion=version, refused="", why="", tries=0, clash="", waiting=False)
+            self.remove("waiting.json")
             if self.s["takeover"] == "active":
                 self.s["takeover"] = "done"
             self.error = None
@@ -231,10 +276,8 @@ class Agent:
         now = time.monotonic()
         if self.pending and now > self.pending[0]:
             version, self.pending = self.pending[2], None
-            self.error = "After settings %s the controller could not be reached any more; the former settings are back." % version
+            self.refuse(version, "After settings %s the controller could not be reached any more (%s), so the former settings are back." % (version, self.contact), CUT)
             LOG.error("%s", self.error)
-            self.s["refused"] = version
-            self.save()
             self.applier.rollback()
             self.contact = "undid the last change"
         if self.trial and now > self.trial[0]:
@@ -265,7 +308,13 @@ class Agent:
         except OSError:
             pass
         if self.adopted:
-            return mac, stats.inform(self.stats, self.s, ports, extras, ident)
+            try:
+                return mac, stats.inform(self.stats, self.s, ports, extras, ident)
+            except Exception:       # better a report without numbers than none: UniFi would call the router offline
+                if not self.mute:
+                    LOG.exception("the numbers for UniFi could not be read")
+                self.mute = True
+                return mac, dict(ident, state=2, default=False, cfgversion=self.s["cfgversion"], ip=str(lan.ip), netmask=str(lan.netmask), uptime=self.stats.uptime())
         # UniFi adopts over SSH when a device reports the address it calls from, and over inform when it does not.
         # This box has no Ubiquiti login, so until it is adopted it reports the network's address instead.
         return mac, dict(ident, state=0, default=True, ip=str(lan.network.network_address), uptime=self.stats.uptime(),
@@ -292,6 +341,7 @@ class Agent:
         mac, msg = self.message()
         try:
             code, raw = inform.post(self.s["inform_url"], inform.encode(msg, mac, self.s["key"]), timeout=15)
+            self.confirm()          # whatever it says: the way to the controller is there
             if code == 404 and not self.adopted:
                 self.answered = time.monotonic()
                 return self.say("waiting: press Adopt in UniFi")
@@ -304,7 +354,6 @@ class Agent:
             return self.say("no contact with %s: %s" % (host_of(self.s["inform_url"]), re.sub(r"^(<urlopen error )?\[Errno -?\d+\] |>$", "", str(exc)).lower()))
         self.answered = time.monotonic()
         self.say("connected" if self.adopted else "being adopted")
-        self.confirm()
         self.handle(answer)
 
     def say(self, text):
@@ -328,7 +377,9 @@ class Agent:
                 self.save()
             if a.get("system_cfg") and self.adopted:
                 self.provision(a["system_cfg"], m.get("cfgversion") or a.get("cfgversion") or "?")
-            self.interval = 1
+                self.interval = 1 if self.pending else 10       # it sends them again and again until they are in use
+            else:
+                self.interval = 1
         elif kind == "reboot":
             LOG.info("restarting, as asked in UniFi")
             self.stop.set()
@@ -353,9 +404,14 @@ class Agent:
     def forget(self):
         """Removed from UniFi: keep routing with the present settings, and wait to be adopted again."""
         LOG.info("no longer managed by UniFi; the present settings stay in use")
-        self.s.update(key=inform.DEFAULT_KEY, cfgversion="?", refused="")
+        self.unlearn()
         self.locate(False)
         self.save()
+
+    def unlearn(self):
+        self.s.update(key=inform.DEFAULT_KEY, cfgversion="?", refused="", why="", tries=0, clash="", waiting=False)
+        self.remove("waiting.json")
+        self.error = None
 
     def locate(self, on):
         """uow has the light; it looks for this file."""
@@ -418,7 +474,8 @@ class Agent:
 
     def start_over(self):
         """Forget UniFi's settings too."""
-        self.s.update(key=inform.DEFAULT_KEY, cfgversion="?", refused="", takeover="ready" if self.plan else "")
+        self.unlearn()
+        self.s["takeover"] = "ready" if self.plan else ""
         self.save()
         self.remove("unifi.json")
         self.reload()
@@ -434,7 +491,7 @@ class Agent:
         elif what == "listen":
             self.job(self.check.scan)
         elif what == "read":
-            if self.adopted:
+            if self.stage == "unifi":
                 raise takeover.Refused(free)
             if self.s["takeover"] == "active":
                 raise takeover.Refused("This box has taken over already.")
@@ -465,13 +522,16 @@ class Agent:
             self.save()
             self.remove("takeover.json")
         elif what in ("arm", "switch"):
-            if self.adopted:
+            waiting = self.adopted and self.s["waiting"]
+            if self.adopted and not waiting:
                 raise takeover.Refused(free)
             if self.stage == "left":
                 raise takeover.Refused("It still has the settings of UniFi. Go back to the start settings first.")
-            if not self.plan:
+            if waiting:             # UniFi's own settings are here already
+                pass
+            elif not self.plan:
                 raise takeover.Refused("Read the settings of the old gateway first.")
-            if self.plan.get("missing"):
+            elif self.plan.get("missing"):
                 raise takeover.Refused("Fill in the user name and password of your internet provider first; this account could not read them.")
             if what == "switch":
                 self.job(self.switch)
@@ -482,7 +542,7 @@ class Agent:
                 LOG.info("ready to take over: when the cable leaves the internet port" if a.get("on", True) else "not ready to take over any more")
                 self.wake.set()
         elif what == "back":
-            if self.adopted:
+            if self.adopted and self.own:
                 raise takeover.Refused(free)
             self.job(self.start_over if self.stage == "left" else self.back)
         elif what == "start":
@@ -498,7 +558,7 @@ class Agent:
                 raise takeover.Refused(str(exc))
             self.job(self.set_start, new)
         elif what == "retry":
-            self.s.update(refused="", clash="")
+            self.s.update(refused="", why="", tries=0, clash="")
             self.error = None
             self.wake.set()
         elif what == "forget":
@@ -518,6 +578,10 @@ class Agent:
             self.s["takeover"] = "ready"
             self.save()
 
+    def next_try(self):
+        """In how many seconds refused settings are tried again; -1: not by itself."""
+        return -1 if not self.s["refused"] or self.again == float("inf") else max(0, int(self.again - time.monotonic()))
+
     def status(self):
         """Everything that the page shows of this half."""
         if self.trial and time.monotonic() - (self.trial[0] - TRIAL) > 4:
@@ -536,7 +600,7 @@ class Agent:
         ms, good = self.stats.latency()
         ip = self.elsewhere() or self.s["inform_url"]
         return {"stage": self.stage, "adopted": self.adopted, "contact": self.contact, "controller": host_of(ip), "cfgversion": self.s["cfgversion"],
-                "error": self.error, "notes": self.notes, "pending": bool(self.pending), "trial": bool(self.trial), "doing": self.doing,
+                "error": self.error, "refused": bool(self.s["refused"]), "waiting": bool(self.s["waiting"]), "again": self.next_try(), "notes": self.notes, "pending": bool(self.pending), "trial": bool(self.trial), "doing": self.doing,
                 "clash": str(clash.network) if clash else "", "mac": p["macs"]["lan"], "model": p["model"]["model_display"],
                 "wan": dict(w, port=p["wan"], link=p["wan"] in self.stats.prev and stats.read("/sys/class/net/%s/carrier" % p["wan"]) == "1", latency=ms, good=good,
                             kind="pppoe" if x.get("wan") == "wanppp" else "", mac=stats.read("/sys/class/net/%s/address" % p["wan"])),
@@ -564,7 +628,7 @@ class Agent:
         end = time.monotonic() + seconds
         while not self.stop.is_set() and not self.jobs and time.monotonic() < end:
             self.check.watch(self.ports_static)
-            if self.s["takeover"] == "armed":
+            if self.s["takeover"] == "armed" or self.s["waiting"] and self.adopted and self.s["takeover"] != "active":
                 now = stats.read("/sys/class/net/%s/carrier" % self.ports_static["wan"], "0")
                 if self.links.get("wan") == "1" and now != "1":
                     LOG.info("the cable left the internet port: taking over")

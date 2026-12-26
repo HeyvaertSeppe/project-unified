@@ -10,9 +10,10 @@ An image that turns a Linksys MR8300 into **two UniFi devices in one box**:
 Everything runs on the router itself: OpenWrt 25.12.7, [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) for the Wi-Fi, and the gateway of this project.
 No software of Ubiquiti or Linksys is in it.
 
-> **Status: installs on a real MR8300** (from Linksys's firmware 1.1.10.210186), and its web page works there. **The rest is only tested in a simulation so far:** a virtual router with five ports and three
-> simulated radios, against a real UniFi Network 10.6. That is the self-test, taking over by moving two cables, adopting both halves, VLANs per port, Wi-Fi networks on a VLAN, forgetting, and going back.
-> Reading the settings of a gateway is also tested with a real UniFi OS Server 6.0. Not known yet: the real radios, lights and speed, and an update on a real one.
+> **Status: installs on a real MR8300** (from Linksys's firmware 1.1.10.210186), its web page works there, and a real controller adopted both halves. **The rest is only tested in a simulation so far:** a virtual
+> router with five ports and three simulated radios, against a real UniFi Network 10.6. That is the self-test, taking over by moving two cables, VLANs per port, Wi-Fi networks on a VLAN, offering the mesh to
+> another access point, forgetting, and going back. Reading the settings of a gateway is also tested with a real UniFi OS Server 6.0. Not known yet: how well the real radios work, a real UniFi access point that
+> meshes to it, the lights, the speed, and an update on a real one.
 > **Keep your present gateway** until this one has worked for some days, and tell how it went in an issue.
 
 **What you do, in short:** [A. install it at your desk](#a-install) → [B. test it, nothing changes in your network](#b-test-it-first) → [C. let it take over](#c-take-over-from-your-gateway), some seconds
@@ -99,7 +100,12 @@ Take your time; the network already runs.
 2. Press **Adopt** at the **Gateway Max**, and wait until it is *Online*. UniFi now sends its settings, also the firewall policies that the router could not read itself. If nothing differs, you notice nothing.
 3. Press **Adopt** at the **Access Point XG**. Your Wi-Fi networks come from UniFi.
 
-The light turns blue. If settings from UniFi would cut the router off from the controller, it takes them back by itself, and says so on its page.
+The light turns blue. If settings from UniFi cut the router off from the controller, it takes them back by itself, says so on its page, and tries them again after ten minutes and after an hour.
+
+**Did you adopt it before you moved the cables?** That is fine. It waits, UniFi shows *Getting Ready*, and as soon as you do part C the settings from UniFi come into use.
+
+**Meshing:** other UniFi access points can mesh to this one, on both 5 GHz radios, with all your VLANs. It needs *Settings, WiFi, Wireless Meshing* in UniFi. An access point chooses its parent itself. To choose for it: click
+that access point in *UniFi Devices*, *Settings*, *Mesh Parent*, and choose the Access Point XG. The MR8300 itself always needs its cable: it does not mesh to others.
 
 **VLAN per port:** *UniFi Devices, Gateway Max, Ports*: choose a port, then *Native VLAN* and *Tagged VLAN Management*. The page of the router, *Ports*, shows what each port has.
 
@@ -132,7 +138,7 @@ blocking devices, Wi-Fi with WPA2/WPA3, hidden, guest and on a VLAN, channels, p
 
 **Made and accepted by the programs that must run it, but not tried with real traffic:** PPPoE, a VLAN or a fixed address on the internet side, IPv6, UPnP, dynamic DNS, smart queues, WireGuard, OpenVPN, L2TP, IPsec, and Wi-Fi with a login per person (WPA2 Enterprise).
 
-**Does not work:** intrusion detection (IDS/IPS: too heavy for this hardware), a second internet connection, a guest portal, the names of apps in the traffic statistics, `config.gateway.json`, meshing, WPA3 Enterprise, the
+**Does not work:** intrusion detection (IDS/IPS: too heavy for this hardware), a second internet connection, a guest portal, the names of apps in the traffic statistics, `config.gateway.json`, WPA3 Enterprise, the
 debug terminal, and the USB port. UniFi may show these anyway, because a real Gateway Max has them.
 
 - **It cannot run the controller itself** (UniFi OS or UniFi Network). It has a 32-bit processor, 512 MB of memory and 256 MB of storage; UniFi OS Server wants a 64-bit one and 20 GB of storage. Keep the controller
@@ -194,7 +200,13 @@ Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first t
 - **You forgot the password, or cannot reach it.** With the router on, hold *Reset* at the back with a paper clip until the light flashes red, some five seconds, and let go. Everything is as after the installation: `http://192.168.77.1`, admin / admin.
 - **UniFi does not show it.** Is the controller in another network than the router looks in? Fill in its address: *Settings*, or `unifi <address>`.
 - **UniFi says *Adoption failed* at the Gateway Max.** Is the old gateway still in that site? Remove it first.
-- **The Gateway Max is adopted, but the page says that its settings are not used**, with the name of a network. The Internet port is still in your old network. Do part C, the cables, first.
+- **UniFi keeps saying *Getting Ready* at the Gateway Max, while everything works.** The router does not use the settings from UniFi, and its page says why, in red:
+  - *...not in use yet: ... still behind another gateway*: the Internet port is still in your old network. Do part C, the cables. It goes on by itself; or press **It has its place now**.
+  - *...the controller could not be reached any more, so the former settings are back*: version 1.0.0 and 1.0.1 said this when the cables were not moved yet, and never tried again.
+    [Update](#update-by-hand), do part C, and press **Try them again**.
+- **UniFi says that the Access Point XG is *not broadcasting* a Wi-Fi network that is on.** Update to 1.0.2 or newer. Older versions turned a network off when you renamed one or added one before it, and all of them when the
+  controller was away for a moment. After the update they come back by themselves. A 5 GHz network can take one to ten minutes after a start: on many channels the law wants the radio to listen for radar first.
+- **An access point meshes to another one, not to the MR8300.** See *Meshing* in [part D](#d-adopt), and restart that access point: it looks for a parent when it starts.
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** with SSH, after you put it in the place of the old gateway: that is right, it is another device on that address. On your computer: `ssh-keygen -R <address>`.
 - **A web browser warns about the certificate of your controller.** The MR8300 does not check that certificate when the controller has a private address (10.x, 172.16 to 31, 192.168.x), because it is one that the controller made
   itself. Read the settings only in a network that you trust.

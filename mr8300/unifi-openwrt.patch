@@ -1,5 +1,5 @@
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index df5d0c0..7c1c646 100644
+index df5d0c0..15e088f 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -77,6 +77,7 @@ func main() {
@@ -64,7 +64,70 @@ index df5d0c0..7c1c646 100644
  			scans.fields(f, s, info)
  			prev = s
  			return f
-@@ -989,6 +1005,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -461,6 +477,10 @@ func main() {
+ 				syncAP(ap, filepath.Join(*stateDir, "system_cfg.txt"), *apply, api, base, x.S.InformURL, x.S.Blocked)
+ 			}
+ 		}
++		if ap != nil && *apply && !wifiAgain.IsZero() && time.Now().After(wifiAgain) {
++			wifiAgain = time.Time{}
++			syncAP(ap, filepath.Join(*stateDir, "system_cfg.txt"), *apply, api, base, x.S.InformURL, x.S.Blocked)
++		}
+ 		if ok && !ledStarted {
+ 			ledStarted = true
+ 		}
+@@ -796,6 +816,23 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
+ 	aclsSynced = true
+ }
+ 
++// wifiAgain is when a box that is a gateway too tries its Wi-Fi settings
++// again, after no WLAN at all came on the air; zero = not.
++var (
++	wifiAgain time.Time
++	wifiWait  time.Duration
++)
++
++func wifiTry(ok bool) {
++	if ok {
++		wifiAgain, wifiWait = time.Time{}, 0
++		return
++	}
++	wifiWait = min(max(5*time.Minute, 2*wifiWait), time.Hour)
++	wifiAgain = time.Now().Add(wifiWait)
++	log.Printf("Wi-Fi: no WLAN came on the air; trying again in %s", wifiWait)
++}
++
+ // syncAP plans the UCI changes the controller's system_cfg implies for the
+ // AP and, when apply is set, applies them with an automatic rollback that is
+ // cancelled only if the radios come back, the controller can still be
+@@ -861,6 +898,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+ 	}
+ 	id, how, err := ap.Apply(r.Ops, ll, 5*time.Minute)
+ 	if err != nil {
++		if asGateway {
++			wifiTry(false)
++		}
+ 		log.Printf("APPLY FAILED (rollback armed if it got that far): %v", err)
+ 		if id != "" {
+ 			ap.RollbackNow(id)
+@@ -880,7 +920,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+ 	// DFS CAC) gets up to 2.5 minutes more, leaving headroom before the
+ 	// 5-minute rollback.
+ 	ok, why := waitWifiHealth(ap.WifiHealth, time.Sleep)
+-	if ok && ap.IsLocal() {
++	if asGateway {
++		// Nothing but the Wi-Fi changed: whether the controller can be reached
++		// just now is the business of the gateway half, which may be changing
++		// its networks at this moment. And a radio that does not start is no
++		// reason to take the WLANs off the others.
++		if n := ap.OnAir(); !ok && n > 0 {
++			ok, why = true, fmt.Sprintf("%d WLAN interfaces are on the air; %s", n, why)
++		}
++		wifiTry(ok)
++	} else if ok && ap.IsLocal() {
+ 		// The radios say nothing about the wired side: a change to the
+ 		// address (static to DHCP on a network without a DHCP server) can
+ 		// leave the AP with healthy radios and no way to the controller.
+@@ -989,6 +1038,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -72,7 +135,7 @@ index df5d0c0..7c1c646 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1111,6 +1128,47 @@ var detectedUplink string
+@@ -1111,6 +1161,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -120,7 +183,48 @@ index df5d0c0..7c1c646 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1586,6 +1644,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1378,25 +1469,32 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+ 			serve = true
+ 		}
+ 	}
+-	radio := ""
++	radio, also := "", ""
+ 	if out, err := ap.Run("uci show wireless"); err == nil {
+-		u := translate.ParseUCI(string(out))
+-		for k, v := range u {
++		var all []string
++		for k, v := range translate.ParseUCI(string(out)) {
+ 			if sec, ok := strings.CutSuffix(strings.TrimPrefix(k, "wireless."), ".band"); ok && v == "5g" && !strings.Contains(sec, ".") {
+-				if radio == "" || sec < radio {
+-					radio = sec
+-				}
++				all = append(all, sec)
+ 			}
+ 		}
++		slices.Sort(all)
++		if len(all) > 0 {
++			radio = all[0]
++		}
++		if len(all) > 1 && asGateway {
++			also = all[1]
++		}
+ 	}
+ 	on := meshUplink && cfg["mesh.status"] == "enabled" && ssid != "" && psk != "" && radio != ""
+ 	// Mesh Parent in the UniFi (device mesh_uplink_1/2 -> mesh.serial1/2)
+ 	accept := openwrt.MeshAccept(cfg["mesh.serial1"], cfg["mesh.serial2"])
+-	if err := ap.SyncMesh(on, serve, ssid, psk, radio, accept); err != nil {
++	if err := ap.SyncMesh(on, serve, ssid, psk, radio, also, accept); err != nil {
+ 		log.Printf("MESH FAILED: %v", err)
+ 		return
+ 	}
+-	if on {
++	if on && asGateway {
++		log.Printf("MESH: offered to other APs on %s: %v", strings.TrimSpace(radio+" "+also), serve)
++	} else if on {
+ 		parent := "any parent"
+ 		if len(accept) > 0 {
+ 			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
+@@ -1586,6 +1684,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -245,11 +349,57 @@ index 901ba34..876b148 100644
 +	}
 +	w.want(w.round(false), inf("192.168.1.11"))
 +}
+diff --git a/internal/openwrt/acs_test.go b/internal/openwrt/acs_test.go
+index fbab5b9..9fa162d 100644
+--- a/internal/openwrt/acs_test.go
++++ b/internal/openwrt/acs_test.go
+@@ -107,3 +107,11 @@ func TestBlock5(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestOnAir(t *testing.T) {
++	iw := "phy#1\n\tInterface phy1-ap0\n\t\ttype AP\n\t\tchannel 36 (5180 MHz), width: 80 MHz\n\tInterface phy1-ap1\n\t\ttype AP\n" +
++		"phy#0\n\tInterface phy0-sta0\n\t\ttype managed\n\t\tchannel 6 (2437 MHz)\n\tInterface phy0-ap0\n\t\ttype AP\n\t\tchannel 6 (2437 MHz)\n"
++	if n := onAir(iw); n != 2 {
++		t.Fatalf("%d on the air", n)
++	}
++}
 diff --git a/internal/openwrt/apply.go b/internal/openwrt/apply.go
-index 99b8531..188a606 100644
+index 99b8531..656f53f 100644
 --- a/internal/openwrt/apply.go
 +++ b/internal/openwrt/apply.go
-@@ -575,6 +575,7 @@ func (cl *Client) Features() translate.Features {
+@@ -376,6 +376,29 @@ func (cl *Client) WifiHealth() (ok, starting bool, why string) {
+ 	return wifiHealthWithFallback(out, lookup)
+ }
+ 
++// OnAir counts the WLAN interfaces that are sending: AP interfaces that have a
++// channel.
++func (cl *Client) OnAir() int {
++	out, _ := cl.Run("iw dev")
++	return onAir(string(out))
++}
++
++func onAir(iw string) (n int) {
++	ap := false
++	for _, l := range strings.Split(iw, "\n") {
++		f := strings.Fields(l)
++		switch {
++		case len(f) == 2 && f[0] == "Interface":
++			ap = false
++		case len(f) == 2 && f[0] == "type":
++			ap = f[1] == "AP"
++		case len(f) > 1 && f[0] == "channel" && ap:
++			n++
++		}
++	}
++	return n
++}
++
+ func wifiStatusOK(js []byte) (bool, string) {
+ 	ok, _, why := wifiHealth(js)
+ 	return ok, why
+@@ -575,6 +598,7 @@ func (cl *Client) Features() translate.Features {
  			f.APVLAN[fmt.Sprintf("wifi%d", i)] = radio.Phy != "" && has["ap-vlan:"+radio.Phy]
  		}
  		f.Phys, f.Sections, f.TxPower = snap.RadioNames(), snap.RadioSections(), snap.RadioTxPower()
@@ -476,7 +626,7 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 78752e2..c90d6d8 100644
+index 78752e2..5bb2ece 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -38,7 +38,23 @@ socket() {
@@ -503,14 +653,100 @@ index 78752e2..c90d6d8 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -131,6 +147,7 @@ while :; do
+@@ -64,23 +80,30 @@ drop() {
+ serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
+ unserve() {
+ 	serving || return 0
+-	for i in $(ubus call network.wireless status | jsonfilter -e "@.*.interfaces[@.section='$AP'].ifname"); do ip link set "$i" down; done
+-	uci -q delete wireless.$AP; uci commit wireless; wifi reload
++	for s in $AP ${AP}2; do
++		for i in $(ubus call network.wireless status | jsonfilter -e "@.*.interfaces[@.section='$s'].ifname"); do ip link set "$i" down; done
++		uci -q delete wireless.$s
++	done
++	uci commit wireless; wifi reload
+ 	logger -t unifi-mesh "$1: no longer offered to other APs"
+ }
+-serve() {
+-	uci -q delete wireless.$AP
++sender() { # section, radio
+ 	uci batch <<UCI
+-set wireless.$AP=wifi-iface
+-set wireless.$AP.device='$MESH_RADIO'
+-set wireless.$AP.mode='ap'
+-set wireless.$AP.network='lan'
+-set wireless.$AP.ssid='$MESH_SSID'
+-set wireless.$AP.hidden='1'
+-set wireless.$AP.encryption='psk2+ccmp'
+-set wireless.$AP.key='$MESH_PSK'
+-set wireless.$AP.wds='1'
++set wireless.$1=wifi-iface
++set wireless.$1.device='$2'
++set wireless.$1.mode='ap'
++set wireless.$1.network='lan'
++set wireless.$1.ssid='$MESH_SSID'
++set wireless.$1.hidden='1'
++set wireless.$1.encryption='psk2+ccmp'
++set wireless.$1.key='$MESH_PSK'
++set wireless.$1.wds='1'
+ UCI
++}
++serve() {
++	uci -q delete wireless.$AP; uci -q delete wireless.${AP}2
++	sender $AP "$MESH_RADIO"
++	[ -z "$MESH_ALSO" ] || sender ${AP}2 "$MESH_ALSO"
+ 	uci commit wireless; wifi reload
+ 	logger -t unifi-mesh "offering the mesh to other APs"
+ }
+@@ -91,7 +114,8 @@ offer() {
+ 	if [ "$1" = 1 ]; then
+ 		none=0 have=$((have + 1))
+ 		[ $have -ge 5 ] || return
+-		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO" ] || serve
++		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO" ] &&
++			[ "$(uci -q get wireless.${AP}2.device)" = "$MESH_ALSO" ] || serve
+ 	else
+ 		have=0 none=$((none + 1))
+ 		[ $none -ge 3 ] && unserve "no uplink"
+@@ -130,8 +154,9 @@ while :; do
+ 		sleep 5
  		continue
  	fi
- 	MESH_ACCEPT= MESH_SERVE=
+-	MESH_ACCEPT= MESH_SERVE=
+-	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
++	MESH_ACCEPT= MESH_SERVE= MESH_ALSO=
 +	[ -z "$GATEWAY" ] || links
- 	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
++	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ALSO MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
  	if wired; then
  		lost=0 down=0 wait=60
+ 		meshing && drop "wired uplink back"
+@@ -191,10 +216,11 @@ func MeshAccept(serials ...string) []string {
+ // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
+ // is a secret: it travels on stdin and is stored root-only. accept: the
+ // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
+-// other APs mesh to this one.
+-func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio string, accept []string) error {
++// other APs mesh to this one; also: a second radio to offer it on (a box with
++// two 5 GHz radios, as UniFi's own APs do it), "" = none.
++func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, also string, accept []string) error {
+ 	if !enabled {
+-		_, err := cl.Run(`rm -f /etc/unifi-openwrt/mesh.conf; n=0; for s in unifi_mesh unifi_meshap; do [ "$(uci -q get wireless.$s)" = wifi-iface ] && { uci delete wireless.$s; n=1; }; done; [ $n = 1 ] && { uci commit wireless; wifi reload; }; true`)
++		_, err := cl.Run(`rm -f /etc/unifi-openwrt/mesh.conf; n=0; for s in unifi_mesh unifi_meshap unifi_meshap2; do [ "$(uci -q get wireless.$s)" = wifi-iface ] && { uci delete wireless.$s; n=1; }; done; [ $n = 1 ] && { uci commit wireless; wifi reload; }; true`)
+ 		return err
+ 	}
+ 	for _, v := range []string{ssid, psk} {
+@@ -202,10 +228,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio string, accept
+ 			return fmt.Errorf("mesh ssid/psk with characters this AP will not put in a config")
+ 		}
+ 	}
+-	if !sectionOK.MatchString(radio) {
++	if !sectionOK.MatchString(radio) || also != "" && !sectionOK.MatchString(also) {
+ 		return fmt.Errorf("bad radio %q", radio)
+ 	}
+-	conf := fmt.Sprintf("MESH_SSID='%s'\nMESH_PSK='%s'\nMESH_RADIO='%s'\nMESH_ACCEPT='%s'\nMESH_SERVE=%d\n", ssid, psk, radio, strings.Join(accept, " "), map[bool]int{true: 1}[serve])
++	conf := fmt.Sprintf("MESH_SSID='%s'\nMESH_PSK='%s'\nMESH_RADIO='%s'\nMESH_ALSO='%s'\nMESH_ACCEPT='%s'\nMESH_SERVE=%d\n", ssid, psk, radio, also, strings.Join(accept, " "), map[bool]int{true: 1}[serve])
+ 	script := `set -e
+ mkdir -p /etc/unifi-openwrt
+ umask 077
 diff --git a/internal/translate/enterprise.go b/internal/translate/enterprise.go
 index 3873765..6e747e4 100644
 --- a/internal/translate/enterprise.go
@@ -589,7 +825,7 @@ index 0000000..2aa2617
 +	}
 +}
 diff --git a/internal/translate/translate.go b/internal/translate/translate.go
-index 0a139dd..0b6d7da 100644
+index 58587da..c21aa46 100644
 --- a/internal/translate/translate.go
 +++ b/internal/translate/translate.go
 @@ -124,6 +124,13 @@ type Features struct {
@@ -606,7 +842,17 @@ index 0a139dd..0b6d7da 100644
  	// Force11k: 802.11k on for every WLAN, whatever the controller sends
  	// (-force-11k). The controller's WLAN field rrm_enabled has no switch
  	// in its UI, so system_cfg says 11k.status=disabled unless it was set
-@@ -216,6 +223,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -174,6 +181,9 @@ type Features struct {
+ // (openwrt/mesh.go) adds and removes it, not the plan.
+ const MeshAP = "unifi_meshap"
+ 
++// MeshAP2 is the same on the second 5 GHz radio, on a box that has two.
++const MeshAP2 = MeshAP + "2"
++
+ // Plan computes the UCI changes that make the AP match system_cfg. Settings
+ // the AP cannot honour are clamped (left off) and noted.
+ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -216,6 +226,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  		if ch := cfg[p+"channel"]; ch != "" {
  			want["channel"] = ch // "auto" or a number
@@ -619,7 +865,16 @@ index 0a139dd..0b6d7da 100644
  		}
  		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
  			want["htmode"] = ht
-@@ -489,9 +502,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -505,7 +521,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 			continue
+ 		}
+ 		s := strings.TrimPrefix(key, "wireless.")
+-		if cur[key+".mode"] != "ap" || s == MeshAP || taken[s] {
++		if cur[key+".mode"] != "ap" || s == MeshAP || s == MeshAP2 || taken[s] {
+ 			continue
+ 		}
+ 		if !wanted[iface{cur[key+".ssid"], cur[key+".device"]}] && cur[key+".disabled"] != "1" {
+@@ -514,9 +530,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  	}
  
@@ -825,10 +1080,10 @@ index 0000000..fe8592c
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..38ae7a0
+index 0000000..0f04bcc
 --- /dev/null
 +++ b/internal/webui/gateway.html
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,331 @@
 +<!-- words:  -->
 +access point
 +router
@@ -1027,6 +1282,8 @@ index 0000000..38ae7a0
 + let [dot,text,about]=
 +  g.down?['seek','Starting',g.down]:
 +  g.clash?['bad','The internet side has the same network','The Internet port is in the network '+g.clash+', which is also the network of this router. '+(g.stage=='active'?'The cable of the Internet port is still in your old network. It belongs in the modem.':'Choose another address in Settings, under Start settings.')]:
++  g.waiting?['warn','In UniFi, but not in its place yet','The Internet port is still in your old network. UniFi shows \u201cGetting Ready\u201d until this router does the work of '+old+'.']:
++  g.refused&&g.contact=='connected'?['warn','Works, but not with the settings from UniFi','That is why UniFi shows \u201cGetting Ready\u201d.'+(g.again>0?' It tries them again by itself in '+span(g.again)+'.':'')]:
 +  both?(g.contact=='connected'&&c.answers?['ok','Adopted','UniFi on '+g.controller+' manages the gateway and the access point.']:['bad','UniFi does not answer','Internet, networks and Wi-Fi keep working. '+cap(g.contact)+'.']):
 +  g.adopted?['warn','The gateway is adopted, the access point not yet','Open UniFi, go to UniFi Devices and press Adopt at the Access Point XG too.']:
 +  g.stage=='armed'?['seek','Ready to take over','It waits for the moment that you pull the cable out of its Internet port. See Take over.']:
@@ -1038,7 +1295,9 @@ index 0000000..38ae7a0
 + box.classList.toggle('ok',both||g.adopted&&dot=='ok');box.classList.toggle('flash',dot=='bad'&&both)
 + if(g.down){before='';gwfast=setTimeout(status,3000);return}
 + $('#gerr').hidden=!g.error;$('#gerr').textContent=g.error||''
-+ if(g.error&&/UniFi sent settings|could not be reached/.test(g.error)){const b=el('button','Try them again','quiet');b.style.marginLeft='12px';b.onclick=()=>half({do:'retry'});$('#gerr').append(b)}
++ if(g.error&&(g.refused||g.waiting)){const b=el('button',g.waiting?'It has its place now':'Try them again','quiet');b.style.marginLeft='12px'
++  b.onclick=()=>{if(!g.waiting)return half({do:'retry'});if(confirm('Use the settings of UniFi now? Do this when the cable of the modem is in the Internet port, and your network in port 1. The page of this router may move to the address of your old gateway.'))half({do:'switch'}).catch(x=>alert(x.message))}
++  $('#gerr').append(b)}
 + ;(g.ports||[]).forEach((p,i)=>box.style.setProperty('--p'+(i+1),p.up?'#35c759':'#33363b'))
 + const wp=(g.ports||[]).find(p=>p.wan)||(g.ports||[]).slice(-1)[0]||{}
 + rows($('#details'),[['Connection',speed(wp)],['Address',w.ip||'None yet'],['Gateway',(w.gateways||[]).join(', ')||'None'],['DNS',(w.dns||[]).join(', ')||'None'],['Answers in',w.good?w.latency+' ms':'No answer']])

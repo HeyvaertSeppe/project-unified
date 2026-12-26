@@ -198,6 +198,123 @@ class Mr8300(unittest.TestCase):
         self.assertEqual(sorted(own), ["eth0", "eth1", "eth2", "eth3", "eth4"])
         self.assertEqual(len(set(own.values()) | {WAN, LAN}), 7)
 
+    def box(self, controller_ip="10.0.2.9", behind=""):
+        """An adopted box, with a machine that only writes files. `behind`: the device through which the controller is reached."""
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        d = root + "/etc/gateway"
+        os.makedirs(d + "/state")
+        with open(d + "/ports.json", "w") as f:
+            json.dump(ports(), f)
+
+        class Machine(apply.System):
+            def check(self, files):
+                pass
+
+            def load(self, *a):
+                pass
+
+        class Numbers(stats.Stats):
+            way = behind
+
+            def wan(self):
+                return dict(stats.Stats.wan(self), ip="10.0.1.60", mask=24, up=True, device="wan")
+
+            def route(self, ip):
+                return self.way
+        a = agent.Agent(Machine(root), d + "/state")
+        a.stats = Numbers()
+        a.start()
+        a.s.update(key="0" * 31 + "1", inform_url="http://%s:8080/inform" % controller_ip)
+        return a
+
+    def sent(self, *nets):
+        return setup.config({"networks": [{"name": "N%d" % n, "vlan": n if n > 1 else None, "cidr": "10.0.%d.1/24" % n, "dhcp": {}} for n in nets]}, ports())
+
+    def again(self, a):
+        """The same after a restart."""
+        b = agent.Agent(a.applier.sys, a.dir)
+        b.stats = a.stats
+        return b
+
+    def test_waits_for_its_place(self):
+        """Behind the old gateway, with the controller in another VLAN than the internet port: these settings would cut it off."""
+        a = self.box(behind="wan")
+        self.assertFalse(a.provision(self.sent(1, 2), "v1"))
+        self.assertIsNone(a.pending)
+        self.assertIn("10.0.2.0/24", a.error)
+        self.assertEqual((a.stage, a.s["waiting"], a.s["refused"]), ("start", True, ""))
+        # the cables move: it uses what UniFi sent, although nothing was read from the old gateway, and UniFi is content
+        a.do({"do": "switch"})
+        a.work()
+        self.assertEqual((a.stage, sorted(str(x[1]) for x in a.applier.extras["lan"])), ("active", ["10.0.1.1/24", "10.0.2.1/24"]))
+        a.stats.way = "br-uow2"
+        self.assertTrue(a.provision(self.sent(1, 2), "v1"))
+        a.confirm()
+        self.assertEqual((a.stage, a.s["cfgversion"], a.s["waiting"], a.s["takeover"], a.error), ("unifi", "v1", False, "done", None))
+        # a controller elsewhere, or a box in a site with other addresses, does not wait
+        for ip in ("192.0.2.1", "10.0.3.9"):
+            self.assertTrue(self.box(ip, "wan").provision(self.sent(1, 2), "v1"), ip)
+
+    def test_tries_again(self):
+        a = self.box()
+        self.assertTrue(a.provision(self.sent(1), "v1"))
+        a.pending = (0,) + a.pending[1:]
+        a.contact = "no contact with 10.0.2.9: timed out"
+        a.check_pending()
+        self.assertIn("could not be reached any more (no contact with 10.0.2.9: timed out)", a.error)
+        self.assertFalse(a.provision(self.sent(1), "v1"))
+        self.assertTrue(500 < a.next_try() <= 600)
+        self.assertTrue(self.again(a).error)            # the page still says it after a restart
+        a.again = 0
+        self.assertTrue(a.provision(self.sent(1), "v1"))
+        a.confirm()
+        self.assertEqual((a.error, a.s["refused"], a.next_try()), (None, "", -1))
+        # what an older version could not do, the next one tries at once
+        a.refuse("v2", "why", agent.AGAIN)
+        with open(a.dir + "/version", "w") as f:
+            f.write("9.9.9")
+        self.addCleanup(setattr, agent, "SOFTWARE", agent.SOFTWARE)
+        agent.SOFTWARE = a.dir + "/version"
+        b = self.again(a)
+        self.assertEqual((b.error, b.s["refused"]), (None, ""))
+
+    def test_nonsense_is_said_and_not_loaded(self):
+        a = self.box()
+        for bad in ({}, {"udapi": "{"}, {"udapi": {}}, []):
+            self.assertFalse(a.provision(bad, "v%s" % bad))
+            self.assertIn("not in use", a.error)
+        for _ in range(5):
+            a.refuse("v", "why", agent.AGAIN)
+        self.assertLess(a.next_try(), 86401)            # goes on, once a day
+        for _ in range(5):
+            a.refuse("w", "why", agent.CUT)
+        self.assertEqual(a.next_try(), -1)              # costs network each time: not for ever
+
+    def test_reports_without_numbers(self):
+        """UniFi hears from it also when a number of this machine cannot be read, and any answer proves that the way is there."""
+        a = self.box()
+        self.assertTrue(a.provision(self.sent(1), "v1"))
+        a.stats.leases = lambda: 1 / 0
+        a.s["inform_url"], a.pings = "http://127.0.0.1:8080/inform", 0
+        self.assertEqual(a.message()[1]["cfgversion"], "?")
+        post = agent.inform.post
+        self.addCleanup(setattr, agent.inform, "post", post)
+        agent.inform.post = lambda *a, **k: (503, b"")
+        a.stats.ping = lambda *a: None
+        a.cycle()
+        self.assertEqual((a.pending, a.s["cfgversion"]), (None, "v1"))
+
+    def test_slow_is_not_wrong(self):
+        self.assertEqual(apply.run(["sleep", "5"], timeout=0.2), "")
+        with self.assertRaises(RuntimeError):
+            apply.run(["sleep", "5"], timeout=0.2, check=True)
+
+    def test_firewall_lets_answers_in(self):
+        fw = [v for k, v in apply.build(self.sent(1, 2), ports())[0].items() if k.endswith("firewall-safe.nft")][0]
+        chain = fw[fw.index("chain input {"):]
+        self.assertLess(chain.index("established"), chain.index("jump c_INPUT"))
+
     def test_page_and_agent_talk(self):
         did = []
 

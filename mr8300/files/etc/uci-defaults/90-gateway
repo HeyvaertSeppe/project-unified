@@ -15,5 +15,7 @@ uci -q delete lldpd.config.interface
 for p in lan1 lan2 lan3 lan4; do uci -q add_list lldpd.config.interface=$p; done
 uci -q set lldpd.config.lldp_mgmt_ip=br-lan
 uci -q commit lldpd
+# Offer UniFi's mesh to other access points. Up to 1.0.1 this was 0, and an update keeps the settings. UniFi decides whether meshing is on.
+uci -q set unifi-openwrt.main.mesh_uplink=1 && uci -q commit unifi-openwrt
 python3 /usr/lib/gateway/firstboot.py 2>&1 | logger -t gateway
 exit 0

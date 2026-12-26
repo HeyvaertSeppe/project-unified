@@ -18,7 +18,13 @@ FIXED = ["/etc/config/network", "/etc/config/system", "/etc/config/sqm", ETC + "
 
 
 def run(cmd, timeout=60, check=False, **kw):
-    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, text=True, **kw)
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, text=True, **kw)
+    except subprocess.TimeoutExpired:       # slow is not wrong: whether the settings work shows by itself afterwards
+        if check:
+            raise RuntimeError("%s took longer than %d seconds" % (" ".join(cmd)[:60], timeout))
+        LOG.warning("%s took longer than %d seconds; going on without it", " ".join(cmd)[:60], timeout)
+        return ""
     if r.returncode and check:
         raise RuntimeError("%s: %s" % (" ".join(cmd)[:60], r.stdout.strip()[-400:]))
     return r.stdout
@@ -26,10 +32,10 @@ def run(cmd, timeout=60, check=False, **kw):
 
 def build(cfg, ports, offload=True):
     """(files, notes, extras). Raises ValueError when the configuration must not be used."""
-    u = cfg["udapi"]
-    if isinstance(u, str):
-        u = json.loads(u)
     try:
+        u = cfg["udapi"]
+        if isinstance(u, str):
+            u = json.loads(u)
         net = network.Network(u, ports)
         if not net.wan:
             raise ValueError("UniFi has no internet connection (WAN) assigned to this gateway. See Settings, Internet")

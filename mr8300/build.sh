@@ -29,9 +29,9 @@ F=$W/files; rm -rf "$F"; mkdir -p "$F/usr/bin" "$F/usr/lib/gateway"
 cp -r "$SRC/packaging/files/." "$F/"; cp -r files/. "$F/"; cp agent/*.py agent/*.json "$F/usr/lib/gateway/"
 C=$F/etc/config/unifi-openwrt
 sed -i "s/option enabled '0'/option enabled '1'/; s/option gateway '0'/option gateway '1'/; s/option ssh_port '2222'/option ssh_port '0'/
-s/option model 'U7PG2'/option model 'UCXG'/; s|option inform_url '.*'|option inform_url 'auto'|" "$C"
+s/option model 'U7PG2'/option model 'UCXG'/; s/option mesh_uplink '0'/option mesh_uplink '1'/; s|option inform_url '.*'|option inform_url 'auto'|" "$C"
 printf "\t# new versions of this software: 'offer' them on the page and in UniFi, 'auto' = install them at night, 'off' = no updates at all\n\toption update 'offer'\n\t# where they are, for a copy of the repository ('' = the one it comes from)\n\toption update_url ''\n" >> "$C"
-for x in "enabled '1'" "gateway '1'" "ssh_port '0'" "model 'UCXG'" "inform_url 'auto'" "discovery '0'" "mesh_uplink '0'"; do
+for x in "enabled '1'" "gateway '1'" "ssh_port '0'" "model 'UCXG'" "inform_url 'auto'" "discovery '0'" "mesh_uplink '1'"; do
 	grep -q "option $x" "$C" || { echo "unifi-openwrt's settings changed: no $x"; exit 1; }
 done
 A=(GOARCH=arm GOARM=7); [ "$T" = x86 ] && A=(GOARCH=amd64)

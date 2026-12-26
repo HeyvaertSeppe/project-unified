@@ -340,6 +340,7 @@ class Firewall:
             fwd.append("meta l4proto { tcp, udp } ct state established flow add @fast")
         base = [
             ("input", ["type filter hook input priority filter; policy drop;"], ["iifname lo accept"] + shut
+             + ["ct state { established, related } accept"]     # answers to what this box asks itself: no rule of UniFi may cut it off from the controller
              + ["jump " + chain("INPUT"), last[policy["INPUT"]]]),
             ("forward", ["type filter hook forward priority filter; policy drop;"], fwd + [last[policy["FORWARD"]]]),
             ("output", ["type filter hook output priority filter; policy accept;"],
