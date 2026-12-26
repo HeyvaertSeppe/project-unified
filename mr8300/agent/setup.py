@@ -99,8 +99,9 @@ def lan_side(c, nets, lans, s):
     if s.get("test"):
         own[lans[-1]] = LOCAL_TEST["vlan"]
     c["interfaces"] += [iface(n, "ethernet") for n in lans]
+    # A port with a network of its own does not carry the main one with a tag: a switch behind it takes tagged VLAN 1 for its own untagged one.
     c["interfaces"].append(iface("switch0", "switch", switch={"vlanEnabled": True, "ports": [
-        {"enabled": True, "interface": {"id": n}, "pvid": own.get(n, 1), "vid": [v for v in vlans if v != own.get(n)] + ([1] if n in own else [])}
+        {"enabled": True, "interface": {"id": n}, "pvid": own.get(n, 1), "vid": [v for v in vlans if v != own.get(n)]}
         if n not in own or not s.get("test") else {"enabled": True, "interface": {"id": n}, "pvid": own[n]} for n in lans]}))
     dhcp, fwd = [], c["services"]["dnsForwarder"]
     fwd["listenInterfaces"], fwd["hostRecords"] = [], []

@@ -102,6 +102,10 @@ Take your time; the network already runs.
 
 The light turns blue. If settings from UniFi cut the router off from the controller, it takes them back by itself, says so on its page, and tries them again after ten minutes and after an hour.
 
+**Did you use the second LAN port of a USG (LAN 2)?** Then put the cable that was in it in port **2** of this router, and the cable of the USG's LAN 1 in port **1**. A Gateway Max has no second LAN port, and
+UniFi leaves the networks of that port out of its settings without saying so. This router keeps them working as they were on the USG: they are marked *kept* on its page *Networks*, where you can also remove them.
+What you change about these networks in UniFi has no effect on the router.
+
 **Did you adopt it before you moved the cables?** That is fine. It waits, UniFi shows *Getting Ready*, and as soon as you do part C the settings from UniFi come into use.
 
 **Meshing:** other UniFi access points can mesh to this one, on both 5 GHz radios, with all your VLANs. It needs *Settings, WiFi, Wireless Meshing* in UniFi. An access point chooses its parent itself. To choose for it: click

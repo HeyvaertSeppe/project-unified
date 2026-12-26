@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +19,7 @@ sys.path.insert(0, AGENT)
 sys.dont_write_bytecode = True
 import agent
 import apply
+import road
 import setup
 import stats
 import takeover
@@ -302,8 +304,159 @@ class Mr8300(unittest.TestCase):
         self.addCleanup(setattr, agent.inform, "post", post)
         agent.inform.post = lambda *a, **k: (503, b"")
         a.stats.ping = lambda *a: None
+        a.pending = a.pending[:3] + (time.monotonic() - agent.SETTLE,)
         a.cycle()
         self.assertEqual((a.pending, a.s["cfgversion"]), (None, "v1"))
+
+    def lan2(self):
+        """A box that took over from a USG with a second LAN port: UniFi leaves the networks of that port out for a Gateway Max."""
+        a = self.box("10.0.2.9")
+        plan = {"from": {"name": "USG", "model": "UGW3"}, "networks": [
+            {"name": "Default", "vlan": None, "cidr": "10.0.1.1/24", "dhcp": {}}, {"name": "Office", "vlan": 4000, "lan2": True, "cidr": "10.0.3.1/24", "dhcp": {}},
+            {"name": "Servers", "vlan": 2, "cidr": "10.0.2.1/24", "dhcp": {"start": "10.0.2.100", "stop": "10.0.2.150"}, "apart": True},
+            {"name": "Visitors", "vlan": 7, "cidr": "10.0.7.1/24", "dhcp": {}, "guest": True}], "port_vlan": {"eth1": 4000}, "rules": [], "forwards": [], "routes": [], "dns_records": [], "groups": []}
+        a.write("takeover.json", plan)
+        a.s["takeover"] = "active"
+        a.save()
+        b = self.again(a)
+        b.start()
+        b.s.update(key="0" * 31 + "1", inform_url="http://10.0.2.9:8080/inform")
+        return b
+
+    def test_keeps_what_unifi_leaves_out(self):
+        a = self.lan2()
+        self.assertTrue(a.provision(self.sent(1), "v1"))
+        a.confirm()
+        self.assertTrue(a.provision(self.sent(1), "v1"))        # once more, before UniFi has heard that they are in use
+        self.assertIsNone(a.pending)
+        have = lambda: sorted((v, str(n)) for _, n, v in a.applier.extras["lan"])
+        self.assertEqual(have(), [(1, "10.0.1.1/24"), (2, "10.0.2.1/24"), (7, "10.0.7.1/24"), (4000, "10.0.3.1/24")])
+        port = {p["dev"]: (p["own"], p["tagged"]) for p in a.applier.extras["ports"].values() if p["on"]}
+        self.assertEqual((port["lan1"], port["lan2"]), ((1, [2, 7, 4000]), (4000, [2, 7])))
+        files = apply.build(a.config(), a.ports)[0]
+        self.assertIn("10.0.2.100", files["/etc/gateway/dnsmasq.conf"])
+        self.assertIn("Servers is kept apart", files["/etc/gateway/firewall.nft"])
+        self.assertEqual([n["name"] for n in a.status()["networks"] if n["kept"]], ["Servers", "Visitors", "Office"])
+        # it comes back so after a restart; what is stored is what UniFi sent
+        self.assertNotIn("10.0.2.1/24", json.dumps(a.read_json("unifi.json")))
+        b = self.again(a)
+        b.start()
+        self.assertEqual(len(b.applier.extras["lan"]), 4)
+        # UniFi has one of them now, and later no more: then somebody removed it there, and it goes here too
+        self.assertTrue(a.provision(self.sent(1, 2), "v2"))
+        a.confirm()
+        self.assertEqual([n["name"] for n in a.left_out()], ["Office", "Visitors"])
+        a.s["inform_url"] = "http://10.0.1.9:8080/inform"           # with the controller in that network it would not go along with this
+        self.assertTrue(a.provision(self.sent(1), "v3"))
+        self.assertEqual([v for v, _ in have()], [1, 7, 4000])
+        a.confirm()
+        # or somebody removes it on the page
+        self.assertRaises(takeover.Refused, a.do, {"do": "remove", "id": "br0"})
+        a.do({"do": "remove", "id": "br7"})
+        a.work()
+        self.assertEqual([v for v, _ in have()], [1, 4000])
+
+    def test_does_not_cut_the_branch_it_sits_on(self):
+        """Settings that would certainly cut off the controller are not even tried, and it says what is wrong with them."""
+        a = self.lan2()
+        a.s["gone"] = ["2/10.0.2.1/24"]
+        self.assertFalse(a.provision(self.sent(1), "v1"))
+        self.assertIsNone(a.pending)
+        self.assertIn("no network 10.0.2.0/24 (VLAN 2)", a.error)
+        new = apply.build(self.sent(1, 2), ports())[2]
+        now = a.applier.extras
+        self.assertEqual(road.lost("10.0.2.9", "lan1", now, new), "")
+        new["ports"]["eth0"].update(tagged=[])
+        self.assertIn("lan1 of this router does not carry VLAN 2", road.lost("10.0.2.9", "lan1", now, new))
+        self.assertEqual(road.lost("10.0.2.9", "lan3", now, new), "")
+        new["ports"]["eth0"].update(on=False)
+        self.assertIn("lan1 of this router is off", road.lost("10.0.2.9", "lan1", now, new))
+        self.assertEqual(road.lost("192.0.2.1", None, now, new), "")
+
+    def neighbours(self, answer):
+        """answer: {ip: mac} of who is awake; all behind lan1."""
+        self.addCleanup(setattr, road, "neighbours", road.neighbours)
+        road.neighbours = lambda dev, lan, first=(), wait=2: dict(answer)
+        stats.Stats.behind, old = lambda s: {m: "lan1" for m in answer.values()}, stats.Stats.behind
+        self.addCleanup(setattr, stats.Stats, "behind", old)
+
+    def test_controller_goes_to_sleep(self):
+        """The server is switched off right after a change: its neighbours answer, so the change was not to blame, and stays."""
+        awake = {"10.0.2.9": "02:00:00:00:00:09", "10.0.2.5": "02:00:00:00:00:05"}
+        self.neighbours(awake)
+        a = self.lan2()
+        self.assertTrue(a.provision(self.sent(1, 2), "v1"))
+        del awake["10.0.2.9"]
+        a.pending = (0,) + a.pending[1:]
+        a.check_pending()
+        self.assertEqual((a.error, a.s["cfgversion"], a.s["refused"]), (None, "v1", ""))
+        # nobody answers any more: that was the change
+        self.assertTrue(a.provision(self.sent(1, 2, 5), "v2"))
+        awake.clear()
+        a.pending = (0,) + a.pending[1:]
+        a.check_pending()
+        self.assertEqual((a.s["cfgversion"], a.s["refused"]), ("v1", "v2"))
+        self.assertIn("settings v2", a.status()["report"])
+        self.assertNotIn("password", a.status()["report"])
+        # but when the controller stays away with the former settings too, it was asleep: v2 gets another chance when it wakes up
+        a.heard()
+        self.assertTrue(a.next_try() > 500)
+        a.undone = time.monotonic() - 3600
+        a.heard()
+        self.assertEqual(a.next_try(), 0)
+        self.assertTrue(a.provision(self.sent(1, 2, 5), "v2"))
+        # one answer right after a change proves nothing yet
+        a.heard()
+        self.assertTrue(a.pending)
+        self.assertTrue(a.provision(self.sent(1, 2, 5), "v2"))
+        a.pending = a.pending[:3] + (0,)
+        a.heard()
+        self.assertEqual((a.pending, a.s["cfgversion"], a.s["proven"]), (None, "v2", "v2"))
+
+    def test_silent_controller_changes_nothing(self):
+        """Off for the night, also with a restart in that night: the same settings stay, and the page knows since when."""
+        awake = {"10.0.2.5": "02:00:00:00:00:05"}
+        self.neighbours(awake)
+        a = self.lan2()
+        self.assertTrue(a.provision(self.sent(1, 2), "v1"))
+        a.confirm()
+        b = self.again(a)
+        b.start()
+        before = b.read_json("unifi.json")
+        b.silence()
+        b.doubt = 1
+        b.second_thoughts()
+        s = b.status()
+        self.assertEqual((b.former, s["others"], s["error"], b.read_json("unifi.json")), (0, 1, None, before))
+        self.assertGreaterEqual(s["away"], 0)
+        b.heard()
+        self.assertEqual((b.away, b.status()["away"]), (0, 0))
+
+    def test_way_back_from_settings_of_an_older_version(self):
+        """1.0.2 called settings good after one answer. If nothing at all answers with them, those of the old gateway are tried once."""
+        awake = {}
+        self.neighbours(awake)
+        a = self.lan2()
+        self.assertTrue(a.provision(self.sent(1, 2), "v1"))
+        a.confirm()
+        for back in (False, True):
+            a.s["proven"] = ""
+            a.save()
+            b = self.again(a)
+            b.start()
+            self.assertTrue(b.doubt)
+            b.away_t = 0
+            b.silence()
+            b.doubt = 1
+            b.second_thoughts()
+            self.assertTrue(b.former)
+            if back:
+                b.heard()
+                self.assertEqual((b.s["refused"], b.s["takeover"], b.own, len(b.applier.extras["lan"])), ("v1", "active", False, 4))
+            else:
+                b.former = 1
+                b.second_thoughts()
+                self.assertEqual((b.s["refused"], b.own, b.s["proven"]), ("", True, "v1"))
 
     def test_slow_is_not_wrong(self):
         self.assertEqual(apply.run(["sleep", "5"], timeout=0.2), "")

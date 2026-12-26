@@ -20,6 +20,8 @@ import urllib.request
 import apply
 import check
 import inform
+import keep
+import road
 import setup
 import stats
 import takeover
@@ -29,6 +31,10 @@ DIR = os.environ.get("GATEWAY_STATE", "/etc/gateway/state")
 SOFTWARE = "/etc/ap-version"
 UOW = os.environ.get("GATEWAY_UOW", "/etc/unifi-openwrt/state/state.json")
 CONFIRM = 150          # seconds in which the controller must answer after a change, else the change is undone
+SETTLE = 20            # and it must still answer so many seconds after it: one answer can slip through while the network is being changed
+ASLEEP = 240           # it did not answer for so long after a change was undone either: then it was away itself, and the change was not to blame
+STARTING = 300         # a controller that has just been switched on answers with errors for some minutes
+PLACE = 600            # for the settings that waited for the place of the old gateway: the cables still have to be moved
 AGAIN = (600, 3600, 86400)           # settings that were refused are tried again after so many seconds; the last one goes on
 CUT = (600, 3600, float("inf"))     # and those that cut off the controller, which costs some minutes of network, only so often
 TRIAL = 300            # the same for a change on the page: in which the page must be opened again
@@ -55,10 +61,16 @@ class Agent:
     def __init__(self, system=None, directory=DIR):
         self.dir, self.applier, self.stats, self.check = directory, apply.Applier(system or apply.System()), stats.Stats(), check.Check()
         self.s = {"key": inform.DEFAULT_KEY, "cfgversion": "?", "inform_url": "", "refused": "", "start": {}, "takeover": "", "clone": True, "test": None,
-                  "why": "", "tries": 0, "waiting": False, "software": ""}
+                  "why": "", "tries": 0, "waiting": False, "software": "", "proven": "", "gone": []}
         self.load()
         self.contact, self.notes, self.error, self.recent = "starting", [], None, Recent()
-        self.pending = None       # (deadline, configuration, version) of a change by UniFi that is not confirmed yet
+        self.pending = None       # (deadline, configuration, version, begin) of a change by UniFi that is not confirmed yet
+        self.scene = None         # how things were before that change: (controller, its socket, who answered in its network, extras)
+        self.undone = 0           # when a change was undone because the controller was silent, until it answers again
+        self.doubt = 0            # until when the controller may be silent after a start, with settings with which it never answered for sure
+        self.former = 0           # the same for the settings from before UniFi's, that are tried then
+        self.odd = 0              # since when it answers with an error
+        self.away, self.away_t, self.others = 0, 0, None     # since when the controller is silent, and how many others in its network answer
         self.trial = None         # (deadline, the start settings before) of a change on the page
         self.jobs, self.wake, self.stop = collections.deque(), threading.Event(), threading.Event()
         self.doing, self.wait_t, self.hello_until, self.links = "", 0, 0, {}
@@ -79,6 +91,9 @@ class Agent:
                 return json.load(f)
         except (OSError, ValueError):
             return None
+
+    def read_text(self, n):
+        return stats.read(os.path.join(self.dir, n))
 
     def load(self):
         self.s.update(self.read_json("settings.json") or {})
@@ -135,14 +150,28 @@ class Agent:
         """The configuration in use: UniFi's last good one, else that of the old gateway, else the starting one."""
         got = self.read_json("unifi.json")
         if got:
-            return got
+            return self.whole(got)
         if self.s["takeover"] == "active":
             got = self.read_json("waiting.json") if self.adopted and self.s["waiting"] else None
             if got:
-                return got
+                return self.whole(got)
             if self.plan:
                 return setup.config(self.plan, self.ports)
         return setup.config(dict(self.s.get("start") or {}, test=self.s.get("test")), self.ports)
+
+    def kept(self, cfg):
+        """The networks of the old gateway that UniFi leaves out of its settings; see keep.py."""
+        if not self.plan or self.s["takeover"] not in ("active", "done"):
+            return []
+        return keep.missing(self.plan, keep.udapi(cfg), self.s["gone"])
+
+    def whole(self, cfg):
+        """UniFi's settings, and what it leaves out."""
+        try:
+            return keep.add(cfg, self.plan, self.kept(cfg))
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:       # apply.build says what is wrong with them
+            LOG.error("the networks of the old gateway: %r", exc)
+            return cfg
 
     # -- configuration --------------------------------------------------------------------------------------------
     def start(self):
@@ -160,6 +189,8 @@ class Agent:
             apply.run([apply.LIB + "firewall.sh"])      # at boot the ports were not there yet, so the fast path did not load
         if self.s["takeover"] == "active":
             self.hello_until = time.monotonic() + 180
+        if self.own and self.adopted and self.plan and self.s["proven"] != self.s["cfgversion"]:
+            self.doubt = time.monotonic() + CONFIRM
 
     def reload(self):
         """The own settings changed: use them."""
@@ -175,7 +206,10 @@ class Agent:
             check.test_wifi(False)
         except (OSError, apply.subprocess.SubprocessError) as exc:
             LOG.warning("the test Wi-Fi: %s", exc)
+        waited = self.read_json("waiting.json") if self.adopted and self.s["waiting"] else None
         self.reload()
+        if waited and self.plan:        # there is something to go back to when UniFi's own settings do not reach the controller
+            self.pending = (time.monotonic() + PLACE, waited, self.s.get("clash") or "?", time.monotonic())
         self.error = None
         self.hello_until = time.monotonic() + 600
         LOG.info("took over the settings of %s", self.plan and self.plan["from"]["name"] or "the old gateway")
@@ -218,13 +252,26 @@ class Agent:
         """Use the settings that UniFi sent. -> whether they were loaded; the controller must still answer after that."""
         if version == self.s["refused"] and time.monotonic() < self.again:
             return False
+        if self.pending and self.pending[2] == version:
+            return True                 # it sends them until they are reported to be in use, which has to wait until the contact is stable
+        if not self.pending and self.own and version == self.s["cfgversion"] != "?":
+            return True                 # sent once more before it heard that they are in use
         try:
             cfg = json.loads(raw) if isinstance(raw, str) else raw
-            front = self.outside([n for _, n, _ in apply.build(cfg, self.ports)[2]["lan"]])
+            whole = self.whole(cfg)
+            new = apply.build(whole, self.ports)[2]
+            front = self.outside([n for _, n, _ in new["lan"]])
             if front:
                 self.wait_for_place(cfg, version, front.network)
                 return False
-            self.notes = self.applier.apply(cfg, self.ports)
+            if not self.pending:
+                self.scene = self.look()
+            why = road.lost(self.scene[0], self.scene[1], self.scene[3], new)
+            if why:
+                self.refuse(version, "The settings from UniFi are not in use, because they would cut off the UniFi server: %s. Everything keeps working with the former settings." % why, AGAIN)
+                LOG.error("%s", self.error)
+                return False
+            self.notes = self.applier.apply(whole, self.ports)
         except ValueError as exc:
             LOG.error("settings %s from UniFi are not used: %s", version, exc)
             self.refuse(version, "The settings from UniFi are not in use: %s." % str(exc).rstrip("."), AGAIN)
@@ -235,8 +282,32 @@ class Agent:
             return False
         for n in self.notes:
             LOG.warning("%s", n)
-        self.pending = (time.monotonic() + CONFIRM, cfg, version)
+        self.pending = (time.monotonic() + CONFIRM, cfg, version, time.monotonic())
         return True
+
+    def look(self):
+        """How the controller is reached now, to compare with after a change."""
+        ip, now = "", self.applier.extras
+        try:
+            ip = socket.gethostbyname(host_of(self.s["inform_url"]))
+        except OSError:
+            pass
+        n = road.network(now.get("lan") or [], ip)
+        if not n:
+            return ip, None, {}, now
+        got = road.neighbours(n[0], n[1], [ip])
+        at = self.stats.behind()
+        port = at.get(got.get(ip, ""))
+        # only who is behind the same socket says something about the way to the controller
+        return ip, port, {i: m for i, m in got.items() if i != ip and port and at.get(m) == port}, now
+
+    def passable(self, extras):
+        """The controller is silent. Is the way to it fine, so that it must be away itself?"""
+        ip, port, before, _ = self.scene
+        n = road.network(extras.get("lan") or [], ip)
+        if n:
+            return bool(before) and bool(set(before) & set(road.neighbours(n[0], n[1], before)))
+        return bool(ip) and None not in (self.stats.pings[-3:] or [None])
 
     def refuse(self, version, why, when):
         """Keep the former settings, remember why, and try again later: what was wrong may have passed."""
@@ -260,25 +331,99 @@ class Agent:
     def confirm(self):
         """The controller answered after a change: keep it."""
         if self.pending:
-            _, cfg, version = self.pending
-            self.pending = None
+            cfg, version = self.pending[1:3]
+            self.pending = self.scene = None
             self.applier.confirm()
             self.write("unifi.json", cfg)
+            vlans, nets = keep.sent(keep.udapi(cfg))
+            self.s["gone"] = sorted(set(self.s["gone"]) | {keep.key(n) for n in (self.plan or {}).get("networks") or [] if n.get("vlan") in vlans})
             self.s.update(cfgversion=version, refused="", why="", tries=0, clash="", waiting=False)
             self.remove("waiting.json")
             if self.s["takeover"] == "active":
                 self.s["takeover"] = "done"
             self.error = None
+            self.remove("cut.txt")
             self.save()
             LOG.info("settings %s from UniFi are in use", version)
+
+    def heard(self):
+        """The controller answered, whatever it said: the way to it is there."""
+        now = time.monotonic()
+        if self.away:
+            LOG.info("the controller answers again")
+        self.away, self.others = 0, None
+        if self.pending and now - self.pending[3] >= SETTLE:
+            self.confirm()
+            self.s["proven"] = self.s["cfgversion"]
+            self.save()
+        elif self.former:
+            self.former = 0
+            self.applier.confirm()
+            self.remove("unifi.json")
+            version = self.s["cfgversion"]
+            self.s.update(takeover="active", cfgversion="?")
+            self.refuse(version, "With the settings from UniFi (%s) the UniFi server could not be reached, so those of the old gateway are back." % version, CUT)
+            LOG.error("%s", self.error)
+        elif not self.pending and self.own and self.s["proven"] != self.s["cfgversion"]:
+            self.s["proven"] = self.s["cfgversion"]
+            self.save()
+        self.doubt = 0
+        if self.undone:
+            if self.s["refused"] and now - self.undone > ASLEEP:
+                LOG.info("the controller was away itself: its last settings get another chance")
+                self.again, self.s["tries"] = 0, 0
+            self.undone = 0
+
+    def silence(self):
+        """The controller does not answer: since when, and is it only the controller? For the page."""
+        now = time.monotonic()
+        self.away = self.away or time.time()
+        if now > self.away_t:
+            self.away_t = now + 60
+            ip = host_of(self.s["inform_url"])
+            n = road.network(self.applier.extras.get("lan") or [], ip)
+            self.others = len([i for i in road.neighbours(n[0], n[1]) if i != ip]) if n else None
+
+    def second_thoughts(self):
+        """Settings of UniFi that an older version of this software called good after one answer. When nothing at all answers in the controller's
+        network, those of the old gateway are tried, once. A server that is only switched off does not lead to this: its neighbours answer."""
+        now = time.monotonic()
+        if self.doubt and now > self.doubt:
+            self.doubt = 0
+            if self.own and self.plan and self.away and self.others == 0:
+                LOG.warning("nothing answers in the network of the controller: trying the settings of the old gateway")
+                try:
+                    self.applier.apply(setup.config(self.plan, self.ports), self.ports)
+                    self.former = time.monotonic() + CONFIRM
+                    self.hello_until = self.former
+                except ValueError as exc:
+                    LOG.error("%s", exc)
+            self.s["proven"] = self.s["cfgversion"]
+            self.save()
+        elif self.former and now > self.former:
+            self.former = 0
+            LOG.warning("no difference: back to the settings of UniFi")
+            self.applier.rollback()
 
     def check_pending(self):
         now = time.monotonic()
         if self.pending and now > self.pending[0]:
-            version, self.pending = self.pending[2], None
+            version, waited = self.pending[2], self.applier.before is None
+            if not waited and self.scene and self.passable(self.applier.extras):
+                LOG.info("the controller is silent, but its neighbours answer: it is away itself, and the change stays")
+                return self.confirm()
+            if self.scene and not waited:
+                self.note_cut(version)
+            self.pending = self.scene = None
             self.refuse(version, "After settings %s the controller could not be reached any more (%s), so the former settings are back." % (version, self.contact), CUT)
             LOG.error("%s", self.error)
-            self.applier.rollback()
+            if waited:              # they waited for the place of the old gateway: back to what was read from that one
+                self.s["waiting"] = False
+                self.save()
+                self.reload()
+            else:
+                self.applier.rollback()
+            self.undone, self.answered = time.monotonic(), time.monotonic()
             self.contact = "undid the last change"
         if self.trial and now > self.trial[0]:
             self.s["start"], self.trial = self.trial[1], None
@@ -286,6 +431,16 @@ class Agent:
             self.error = "Nobody opened this page again after the last change of the start settings, so the former ones are back."
             LOG.error("%s", self.error)
             self.reload()
+
+    def note_cut(self, version):
+        """Keep how it looked, for the button on the page: afterwards nothing of it is left to see."""
+        try:
+            ip, port, before, now = self.scene
+            text = "Project UniFied %s, settings %s\n%s\n%s" % (self.s["software"], version, self.contact, road.facts(ip, port, before, now, self.applier.extras))
+            with open(os.path.join(self.dir, "cut.txt"), "w") as f:
+                f.write(text[:20000])
+        except Exception:
+            LOG.exception("the report")
 
     # -- talking to UniFi -----------------------------------------------------------------------------------------
     def elsewhere(self):
@@ -329,6 +484,7 @@ class Agent:
             self.ddns_t = now
             self.ddns()
         self.check_pending()
+        self.second_thoughts()
         self.hello()
         silent = time.monotonic() - self.answered > SILENT
         other = self.elsewhere()
@@ -341,18 +497,24 @@ class Agent:
         mac, msg = self.message()
         try:
             code, raw = inform.post(self.s["inform_url"], inform.encode(msg, mac, self.s["key"]), timeout=15)
-            self.confirm()          # whatever it says: the way to the controller is there
+            self.heard()
             if code == 404 and not self.adopted:
                 self.answered = time.monotonic()
                 return self.say("waiting: press Adopt in UniFi")
+            if code != 200 and self.adopted and (code == 404 or code >= 500):
+                self.odd = self.odd or time.monotonic()
+                if time.monotonic() - self.odd < STARTING:      # so does UniFi in the minutes in which it starts
+                    self.away = self.away or time.time()
+                    return self.say("the controller is starting")
             if code != 200:
                 return self.say("the controller answers %d%s" % (code, ". Was this gateway removed from UniFi? Then press Forget UniFi" if code in (400, 404) else ""))
             answer = inform.decode(raw, self.s["key"], mac)
         except inform.InformError as exc:
             return self.say("answer not usable: %s" % exc)
         except OSError as exc:
+            self.silence()
             return self.say("no contact with %s: %s" % (host_of(self.s["inform_url"]), re.sub(r"^(<urlopen error )?\[Errno -?\d+\] |>$", "", str(exc)).lower()))
-        self.answered = time.monotonic()
+        self.answered, self.odd = time.monotonic(), 0
         self.say("connected" if self.adopted else "being adopted")
         self.handle(answer)
 
@@ -377,7 +539,7 @@ class Agent:
                 self.save()
             if a.get("system_cfg") and self.adopted:
                 self.provision(a["system_cfg"], m.get("cfgversion") or a.get("cfgversion") or "?")
-                self.interval = 1 if self.pending else 10       # it sends them again and again until they are in use
+                self.interval = 5 if self.pending else 10       # it sends them again and again until they are in use
             else:
                 self.interval = 1
         elif kind == "reboot":
@@ -565,15 +727,30 @@ class Agent:
             self.job(self.forget)
         elif what == "over":
             self.job(self.start_over)
+        elif what == "remove":         # a network that was kept
+            if a.get("id") not in [n["id"] for n in self.left_out()]:
+                raise takeover.Refused("This network comes from UniFi. Remove it there.")
+            self.job(self.remove_kept, a["id"])
         elif what == "renew":
             self.job(apply.run, ["ifup", "wan"])
         else:
             raise takeover.Refused("Unknown button")
         return {"ok": True}
 
+    def left_out(self):
+        """The kept networks that are in use: [{id, name}]."""
+        got = self.read_json("unifi.json") or (self.read_json("waiting.json") if self.s["waiting"] else None)
+        return [{"id": "br%d" % n["vlan"], "name": n["name"], "key": keep.key(n)} for n in (self.kept(got) if got else [])]
+
+    def remove_kept(self, i):
+        self.s["gone"] = sorted(set(self.s["gone"]) | {n["key"] for n in self.left_out() if n["id"] == i})
+        self.save()
+        self.reload()
+
     def keep(self, p):
         self.write("takeover.json", p)
         self.plan = p
+        self.s["gone"] = []
         if self.s["takeover"] in ("", "done"):
             self.s["takeover"] = "ready"
             self.save()
@@ -591,6 +768,7 @@ class Agent:
         lans = [n for _, n, _ in x.get("lan") or []]
         clients = self.stats.hosts(x.get("lan") or [], self.stats.leases())
         self.stats.behind()
+        extra = [n["id"] for n in self.left_out()]
         clash = overlap(w["ip"], w["mask"], lans) if w["ip"] else None
         ports = []
         for u, v in sorted((x.get("ports") or {}).items()):
@@ -600,11 +778,12 @@ class Agent:
         ms, good = self.stats.latency()
         ip = self.elsewhere() or self.s["inform_url"]
         return {"stage": self.stage, "adopted": self.adopted, "contact": self.contact, "controller": host_of(ip), "cfgversion": self.s["cfgversion"],
-                "error": self.error, "refused": bool(self.s["refused"]), "waiting": bool(self.s["waiting"]), "again": self.next_try(), "notes": self.notes, "pending": bool(self.pending), "trial": bool(self.trial), "doing": self.doing,
+                "error": self.error, "refused": bool(self.s["refused"]), "waiting": bool(self.s["waiting"]), "again": self.next_try(), "notes": self.notes, "pending": bool(self.pending), "away": int(time.time() - self.away) if self.away else 0, "others": self.others,
+                "report": self.read_text("cut.txt") if self.s["refused"] else "", "trial": bool(self.trial), "doing": self.doing,
                 "clash": str(clash.network) if clash else "", "mac": p["macs"]["lan"], "model": p["model"]["model_display"],
                 "wan": dict(w, port=p["wan"], link=p["wan"] in self.stats.prev and stats.read("/sys/class/net/%s/carrier" % p["wan"]) == "1", latency=ms, good=good,
                             kind="pppoe" if x.get("wan") == "wanppp" else "", mac=stats.read("/sys/class/net/%s/address" % p["wan"])),
-                "ports": ports, "networks": [dict(n, clients=len([1 for k in clients if k["vlan"] == n["vlan"]])) for n in nets],
+                "ports": ports, "networks": [dict(n, kept=n["id"] in extra, clients=len([1 for k in clients if k["vlan"] == n["vlan"]])) for n in nets],
                 "clients": [dict({k: c.get(k) for k in ("mac", "ip", "vlan", "hostname", "age", "rx_bytes", "tx_bytes")},
                                  port=self.stats.at.get(c["mac"], ""), air=c["mac"] in self.stats.air) for c in clients],
                 "start": {k: v for k, v in (self.s.get("start") or {}).items() if k != "pppoe_password"}, "lan_ip": str(lans[0]) if lans else "",

@@ -1,5 +1,5 @@
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index df5d0c0..15e088f 100644
+index df5d0c0..6d45efa 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -77,6 +77,7 @@ func main() {
@@ -64,23 +64,47 @@ index df5d0c0..15e088f 100644
  			scans.fields(f, s, info)
  			prev = s
  			return f
-@@ -461,6 +477,10 @@ func main() {
+@@ -461,8 +477,17 @@ func main() {
  				syncAP(ap, filepath.Join(*stateDir, "system_cfg.txt"), *apply, api, base, x.S.InformURL, x.S.Blocked)
  			}
  		}
+-		if ok && !ledStarted {
 +		if ap != nil && *apply && !wifiAgain.IsZero() && time.Now().After(wifiAgain) {
 +			wifiAgain = time.Time{}
 +			syncAP(ap, filepath.Join(*stateDir, "system_cfg.txt"), *apply, api, base, x.S.InformURL, x.S.Blocked)
 +		}
- 		if ok && !ledStarted {
++		if ok {
  			ledStarted = true
++			if x.S.Adopted {
++				os.WriteFile(webui.HeardFile, nil, 0o600) // its time counts: the page says since when a controller is away
++			}
++		} else if time.Since(ledBegan) > ledPatience {
++			ledStarted = true // the controller is switched off: no reason to flash all night, the Wi-Fi works
  		}
-@@ -796,6 +816,23 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
+ 		if ap != nil {
+ 			for _, a := range next.Actions {
+@@ -748,6 +773,14 @@ func reachable(informURL string) error {
+ 	return c.Close()
+ }
+ 
++// routerAnswers: the default gateway of this AP answers, so its network works.
++// Asked with a ping, and otherwise by its address in the neighbour table, which
++// is there when it does not answer pings.
++func routerAnswers(ap *openwrt.Client) bool {
++	_, err := ap.Run(`g=$(ip -4 route show default | sed -n 's/.* via \([0-9.]*\).*/\1/p' | head -n 1); [ -n "$g" ] || exit 1; ping -c 2 -W 2 "$g" >/dev/null 2>&1 && exit 0; ip neigh show "$g" | grep -q REACHABLE`)
++	return err == nil
++}
++
+ // sameAddr: a and b are one address, whatever their spelling.
+ func sameAddr(a, b string) bool {
+ 	x, err1 := netip.ParseAddr(a)
+@@ -796,6 +829,24 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
  	aclsSynced = true
  }
  
-+// wifiAgain is when a box that is a gateway too tries its Wi-Fi settings
-+// again, after no WLAN at all came on the air; zero = not.
++// wifiAgain is when settings are tried again that were rolled back without
++// being to blame for sure: on a box that is a gateway too, when no WLAN at all
++// came on the air; elsewhere, when the controller was away itself. Zero = not.
 +var (
 +	wifiAgain time.Time
 +	wifiWait  time.Duration
@@ -93,13 +117,13 @@ index df5d0c0..15e088f 100644
 +	}
 +	wifiWait = min(max(5*time.Minute, 2*wifiWait), time.Hour)
 +	wifiAgain = time.Now().Add(wifiWait)
-+	log.Printf("Wi-Fi: no WLAN came on the air; trying again in %s", wifiWait)
++	log.Printf("these settings are tried again in %s", wifiWait)
 +}
 +
  // syncAP plans the UCI changes the controller's system_cfg implies for the
  // AP and, when apply is set, applies them with an automatic rollback that is
  // cancelled only if the radios come back, the controller can still be
-@@ -861,6 +898,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -861,6 +912,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	}
  	id, how, err := ap.Apply(r.Ops, ll, 5*time.Minute)
  	if err != nil {
@@ -109,11 +133,12 @@ index df5d0c0..15e088f 100644
  		log.Printf("APPLY FAILED (rollback armed if it got that far): %v", err)
  		if id != "" {
  			ap.RollbackNow(id)
-@@ -880,7 +920,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -880,7 +934,17 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	// DFS CAC) gets up to 2.5 minutes more, leaving headroom before the
  	// 5-minute rollback.
  	ok, why := waitWifiHealth(ap.WifiHealth, time.Sleep)
 -	if ok && ap.IsLocal() {
++	cut := false
 +	if asGateway {
 +		// Nothing but the Wi-Fi changed: whether the controller can be reached
 +		// just now is the business of the gateway half, which may be changing
@@ -123,11 +148,48 @@ index df5d0c0..15e088f 100644
 +			ok, why = true, fmt.Sprintf("%d WLAN interfaces are on the air; %s", n, why)
 +		}
 +		wifiTry(ok)
-+	} else if ok && ap.IsLocal() {
++	} else if ok && ap.IsLocal() && slices.ContainsFunc(r.Ops, isNetOp) {
  		// The radios say nothing about the wired side: a change to the
  		// address (static to DHCP on a network without a DHCP server) can
  		// leave the AP with healthy radios and no way to the controller.
-@@ -989,6 +1038,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -889,11 +953,10 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+ 			time.Sleep(10 * time.Second)
+ 			err = reachable(informURL)
+ 		}
+-		if err != nil {
+-			ok, why = false, "the controller cannot be reached any more: "+err.Error()
+-			if sig != "" {
+-				os.WriteFile(refused, []byte(sig), 0o600)
+-			}
++		if err != nil && routerAnswers(ap) {
++			log.Printf("the controller does not answer (%v), but the router does: it is away itself, and the change stays", err)
++		} else if err != nil {
++			ok, why, cut = false, "the controller cannot be reached any more: "+err.Error(), true
+ 		}
+ 	}
+ 	if ok && api != nil {
+@@ -918,6 +981,20 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+ 		}
+ 		time.Sleep(10 * time.Second) // the rollback's wifi restarts BSSes
+ 		syncACLs(ap, r, blocked)
++		if cut {
++			// Was it the change? Only when the controller is there without it.
++			err := reachable(informURL)
++			for try := 0; err != nil && try < 3; try++ {
++				time.Sleep(10 * time.Second)
++				err = reachable(informURL)
++			}
++			if err == nil {
++				os.WriteFile(refused, []byte(sig), 0o600)
++			} else {
++				log.Printf("the controller is not there with the former settings either: trying again later")
++				wifiTry(false)
++			}
++		}
+ 		if again {
+ 			acsRetry = true
+ 			defer func() { acsRetry = false }()
+@@ -989,6 +1066,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -135,7 +197,7 @@ index df5d0c0..15e088f 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1111,6 +1161,47 @@ var detectedUplink string
+@@ -1111,6 +1189,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -183,7 +245,7 @@ index df5d0c0..15e088f 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1378,25 +1469,32 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1378,25 +1497,32 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			serve = true
  		}
  	}
@@ -224,7 +286,29 @@ index df5d0c0..15e088f 100644
  		parent := "any parent"
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
-@@ -1586,6 +1684,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1564,14 +1690,19 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+ 
+ // Status LED (UniFi AP behaviour, docs/internals.md).
+ var (
+-	ledStarted bool              // the controller has answered once
++	ledStarted bool              // the controller has answered once, or is not there
+ 	ledShown   *openwrt.LEDState // what the LEDs show now
+ 	ledBusy    time.Time         // alternating until then (a firmware update, which is only acknowledged)
+ 	ledCfgPath string            // system_cfg.txt (ledbar.* colour/brightness)
+ )
+ 
++// ledPatience: how long after the start the light waits for the controller.
++const ledPatience = 3 * time.Minute
++
++var ledBegan = time.Now()
++
+ // ledWanted: white until adopted, flashing white until the controller of an
+-// adopted AP has answered, fast blue
++// adopted AP has answered (or did not for ledPatience), fast blue
+ // flashing for Locate (also with the LED off), dark when the LED is off,
+ // else blue or the controller's ledbar colour at its brightness.
+ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1586,6 +1717,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -1080,10 +1164,10 @@ index 0000000..fe8592c
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..0f04bcc
+index 0000000..7f4e48f
 --- /dev/null
 +++ b/internal/webui/gateway.html
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,345 @@
 +<!-- words:  -->
 +access point
 +router
@@ -1165,6 +1249,7 @@ index 0000000..0f04bcc
 +   <button data-p="take"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h13M13 4l3 3-3 3M17 13H4M7 10l-3 3 3 3"/></svg>Take over</button>
 +<!-- after:     <div class="card offer" id="offer" hidden><div><b id="oname"></b><p class="soft" id="onews"></p></div><button id="oshow">Show update</button></div> -->
 +    <p class="note bad" id="gerr" role="alert" hidden style="margin:0 0 16px"></p>
++    <details class="card" id="grep" hidden><summary>What this router saw when it was cut off</summary><p class="soft">For who helps you find out why. There are no passwords in it.</p><pre class="key" id="grept" style="white-space:pre-wrap;user-select:all;font-size:12px"></pre></details>
 +<!-- before:    <section id="firmware" hidden> -->
 +   <section id="ports2" hidden>
 +    <h1>Ports</h1>
@@ -1175,7 +1260,7 @@ index 0000000..0f04bcc
 +
 +   <section id="networks" hidden>
 +    <h1>Networks</h1>
-+    <div class="card"><div class="scroll" style="margin-top:0"><table><thead><tr><th>Name<th>VLAN<th>Address of the gateway<th>Addresses it gives<th class="n">Devices</tr></thead><tbody id="ntable"></tbody></table></div></div>
++    <div class="card"><div class="scroll" style="margin-top:0"><table><thead><tr><th>Name<th>VLAN<th>Address of the gateway<th>Addresses it gives<th class="n">Devices</tr></thead><tbody id="ntable"></tbody></table></div><div id="nkept"></div></div>
 +    <div class="card"><h2>Devices</h2><div class="scroll"><table><thead><tr><th>Name<th>Address<th>MAC address<th>Network<th>Where</tr></thead><tbody id="ctable"></tbody></table></div></div>
 +   </section>
 +
@@ -1246,7 +1331,7 @@ index 0000000..0f04bcc
 + full()
 + try{[s,gw]=await Promise.all([full.last||api('status?quick'),api('gateway').catch(e=>({down:e.message}))])}catch(e){if(!$('#app').hidden){$('#dot').className='dot bad';$('#state').textContent=e.message;gone()}return}
 +<!-- instead of:  $('#dot').className='dot '+dot;$('#state').textContent=text;$('#about').textContent=about -->
-+<!-- instead of:  d.classList.toggle('ok',dot=='ok');d.classList.toggle('flash',dot=='bad') -->
++<!-- instead of:  d.classList.toggle('ok',!!c.adopted) -->
 + drawGateway(s,gw,d)
 +<!-- instead of:  rows($('#details'),[['IP address',s.ip||'None yet'],['MAC address',s.mac||''],['Gateway',s.gateway||'None'],['Running for',s.uptime?span(s.uptime):''],['Software',s.build||'']]) -->
 +<!-- instead of:  rows($('#ports'),(s.ports||[]).map(p=>[p.name,p.up?(p.speed>=1000?p.speed/1000+' Gbps':p.speed+' Mbps'):'Not connected'])) -->
@@ -1275,6 +1360,17 @@ index 0000000..0f04bcc
 +}
 +async function half(o){const r=await api('gateway',o);setTimeout(status,400);return r}
 +
++// networks of the old gateway's second LAN port, that UniFi leaves out for a Gateway Max
++let keptNow=''
++function drawKept(k){
++ const now=JSON.stringify(k.map(n=>n.id));if(now==keptNow)return
++ keptNow=now
++ if(!k.length)return put('#nkept')
++ const names=k.map(n=>n.name).join(', '),p=el('p','UniFi leaves out '+(k.length>1?'these networks':'this network')+' for a Gateway Max: '+names+'. '+(k.length>1?'They were':'It was')+' on the second LAN port of your old gateway, which a Gateway Max does not have. So this router keeps '+(k.length>1?'them':'it')+' working, as on the old gateway. What you change about '+(k.length>1?'them':'it')+' in UniFi has no effect here.','soft')
++ p.style.marginTop='14px'
++ put('#nkept',p,...k.map(n=>{const b=el('button','Remove '+n.name,'quiet');b.style.margin='10px 10px 0 0';b.onclick=()=>{if(confirm('Remove the network '+n.name+' from this router? Everything in it loses its connection.'))half({do:'remove',id:n.id}).catch(x=>alert(x.message))};return b}))
++}
++
 +function drawGateway(s,g,d){
 + clearTimeout(gwfast)
 + const c=s.controller,w=g.wan||{},apOn=!!c.adopted,box=$('#disc')
@@ -1284,7 +1380,7 @@ index 0000000..0f04bcc
 +  g.clash?['bad','The internet side has the same network','The Internet port is in the network '+g.clash+', which is also the network of this router. '+(g.stage=='active'?'The cable of the Internet port is still in your old network. It belongs in the modem.':'Choose another address in Settings, under Start settings.')]:
 +  g.waiting?['warn','In UniFi, but not in its place yet','The Internet port is still in your old network. UniFi shows \u201cGetting Ready\u201d until this router does the work of '+old+'.']:
 +  g.refused&&g.contact=='connected'?['warn','Works, but not with the settings from UniFi','That is why UniFi shows \u201cGetting Ready\u201d.'+(g.again>0?' It tries them again by itself in '+span(g.again)+'.':'')]:
-+  both?(g.contact=='connected'&&c.answers?['ok','Adopted','UniFi on '+g.controller+' manages the gateway and the access point.']:['bad','UniFi does not answer','Internet, networks and Wi-Fi keep working. '+cap(g.contact)+'.']):
++  both?(g.contact=='connected'&&c.answers?['ok','Adopted','UniFi on '+g.controller+' manages the gateway and the access point.']:g.away||!c.answers||/^(no contact|starting|undid)/.test(g.contact)?['','UniFi server is offline',asleep(g.away)+(g.others===0?' Nothing else in its network answers either. Should it be on? Then look at its cable and its switch.':'')]:['warn','UniFi does not accept this router',cap(g.contact)+'. Everything keeps working.']):
 +  g.adopted?['warn','The gateway is adopted, the access point not yet','Open UniFi, go to UniFi Devices and press Adopt at the Access Point XG too.']:
 +  g.stage=='armed'?['seek','Ready to take over','It waits for the moment that you pull the cable out of its Internet port. See Take over.']:
 +  g.stage=='active'?(w.ip?['warn','It does the work of '+old+' now','The internet works. Now remove the old gateway in UniFi, and adopt this router there: the Gateway Max and the Access Point XG.']:['bad','It took over, but there is no internet yet','Is the cable of the modem in the Internet port? Restart the modem when it stays like this for two minutes.']):
@@ -1292,12 +1388,13 @@ index 0000000..0f04bcc
 +  apOn?['warn','The access point is adopted, the gateway not yet','Open UniFi, go to UniFi Devices and press Adopt at the Gateway Max too.']:
 +  ['warn','Not in use yet',g.plan?'It has the settings of '+old+'. See Take over.':'Test it first, or let it take over the settings of your present gateway.']
 + $('#dot').className='dot '+dot;$('#state').textContent=text;$('#about').textContent=about
-+ box.classList.toggle('ok',both||g.adopted&&dot=='ok');box.classList.toggle('flash',dot=='bad'&&both)
++ box.classList.toggle('ok',both||g.adopted&&dot=='ok');box.classList.remove('flash')
 + if(g.down){before='';gwfast=setTimeout(status,3000);return}
 + $('#gerr').hidden=!g.error;$('#gerr').textContent=g.error||''
 + if(g.error&&(g.refused||g.waiting)){const b=el('button',g.waiting?'It has its place now':'Try them again','quiet');b.style.marginLeft='12px'
 +  b.onclick=()=>{if(!g.waiting)return half({do:'retry'});if(confirm('Use the settings of UniFi now? Do this when the cable of the modem is in the Internet port, and your network in port 1. The page of this router may move to the address of your old gateway.'))half({do:'switch'}).catch(x=>alert(x.message))}
 +  $('#gerr').append(b)}
++ $('#grep').hidden=!g.report;if($('#grept').textContent!=(g.report||''))$('#grept').textContent=g.report||''
 + ;(g.ports||[]).forEach((p,i)=>box.style.setProperty('--p'+(i+1),p.up?'#35c759':'#33363b'))
 + const wp=(g.ports||[]).find(p=>p.wan)||(g.ports||[]).slice(-1)[0]||{}
 + rows($('#details'),[['Connection',speed(wp)],['Address',w.ip||'None yet'],['Gateway',(w.gateways||[]).join(', ')||'None'],['DNS',(w.dns||[]).join(', ')||'None'],['Answers in',w.good?w.latency+' ms':'No answer']])
@@ -1308,7 +1405,8 @@ index 0000000..0f04bcc
 + put('#cells',...g.ports.map(p=>{const e=el('div',null,p.up?'cell on':'cell'),b=el('b');b.append(el('span',null,'dot'),p.label);e.append(b,el('div',speed(p),'soft'),el('div',p.dev==w.port?'To the modem':!p.on?'Off':p.own?name(p.own):''));return e}))
 + $('#pwhere').textContent=g.adopted?'Change them in UniFi: UniFi Devices, Gateway Max, Port Manager.':g.stage=='active'?'As on the ports of the old gateway. After the adoption you set each port in UniFi.':'After the adoption you set each port in UniFi: UniFi Devices, Gateway Max, Port Manager.'
 + put('#ptable',...g.ports.filter(p=>p.dev!=w.port).map(p=>tr(p.label,speed(p),span2(p.on&&p.own?tag(name(p.own),1):'Off'),span2(...(p.on&&p.tagged.length?p.tagged.map(v=>tag(name(v))):['None'])),[p.clients])))
-+ put('#ntable',...g.networks.map(n=>tr(n.name,n.vlan,n.ip||'None here',n.ip?gives(n):'None',[n.clients])))
++ put('#ntable',...g.networks.map(n=>tr(n.kept?span2(n.name+' ',tag('kept')):n.name,n.vlan,n.ip||'None here',n.ip?gives(n):'None',[n.clients])))
++ drawKept(g.networks.filter(n=>n.kept))
 + const lab={};g.ports.forEach(p=>lab[p.dev]=p.label)
 + put('#ctable',...(g.clients.length?g.clients.map(k=>tr(k.hostname||'Unknown',k.ip,k.mac,name(k.vlan),k.air?'Wi-Fi':lab[k.port]||'')):[tr('None yet')]))
 + // the test
@@ -1527,8 +1625,42 @@ index 0000000..5b37321
 +		}
 +	}
 +}
+diff --git a/internal/webui/index.html b/internal/webui/index.html
+index 4ab72e9..43a01c7 100644
+--- a/internal/webui/index.html
++++ b/internal/webui/index.html
+@@ -110,7 +110,7 @@ details p{margin-top:8px;max-width:64ch}
+ .wait .disc{width:132px;display:block;margin:0 auto 20px}
+ .wait p{max-width:46ch;margin:8px auto 0}
+ .wait .bar{width:min(340px,80vw);margin:22px auto 0}
+-/* the light of the access point: orange until adopted, flashing when UniFi does not answer, green when all is well */
++/* the light of the access point: orange until adopted, then green, also when the UniFi server is switched off */
+ .disc.ok{color:#35c759}
+ .flash{animation:f 1s steps(1) infinite}
+ @keyframes f{50%{color:#8d9299}}
+@@ -320,6 +320,8 @@ all('nav button').forEach(b=>b.onclick=()=>show(b.dataset.p))
+ 
+ function rows(dl,list){dl.replaceChildren(...list.flatMap(([k,v])=>[el('dt',k),el('dd',v)]))}
+ const span=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' d '+h+' h':h?h+' h '+m+' min':m+' min'}
++// a server that is switched off for the night is nothing to worry about
++const asleep=s=>'Everything keeps working with the last settings from UniFi. It connects again by itself when the server is back.'+(s>=60?' Last contact: '+span(s)+' ago.':'')
+ async function status(){
+  let s
+  try{s=await api('status')}catch(e){if(!$('#app').hidden){$('#dot').className='dot bad';$('#state').textContent=e.message}return}
+@@ -329,9 +331,9 @@ async function status(){
+   !c.address?['seek','Looking for your UniFi controller',s.ip?'It searches the network of '+s.ip+'. This takes up to a minute.':'It has no address yet. Is there a cable to your router or switch?']:
+   !c.adopted?['warn','Ready to adopt','Open UniFi on '+c.address+', go to UniFi Devices and click Adopt.']:
+   c.answers?['ok','Adopted','Managed by UniFi on '+c.address+'.']:
+-  ['bad','UniFi does not answer','The Wi-Fi keeps working. Last address: '+c.address+'.']
++  ['','UniFi server is offline',asleep(c.since)]
+  $('#dot').className='dot '+dot;$('#state').textContent=text;$('#about').textContent=about
+- d.classList.toggle('ok',dot=='ok');d.classList.toggle('flash',dot=='bad')
++ d.classList.toggle('ok',!!c.adopted)
+  rows($('#details'),[['IP address',s.ip||'None yet'],['MAC address',s.mac||''],['Gateway',s.gateway||'None'],['Running for',s.uptime?span(s.uptime):''],['Software',s.build||'']])
+  rows($('#ports'),(s.ports||[]).map(p=>[p.name,p.up?(p.speed>=1000?p.speed/1000+' Gbps':p.speed+' Mbps'):'Not connected']))
+  $('#radios').replaceChildren(...(s.radios||[]).map(r=>{
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 78819df..3d90651 100644
+index 78819df..dddbd43 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -49,7 +49,7 @@ const (
@@ -1604,7 +1736,25 @@ index 78819df..3d90651 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -483,7 +505,11 @@ func (s *Server) state() (st struct {
+@@ -465,11 +487,17 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+ 			c["address"] = ip
+ 		}
+ 		c["adopted"] = st.Adopted
++		if i, err := os.Stat(HeardFile); err == nil { // how long ago the controller answered
++			c["since"] = int(time.Since(i.ModTime()).Seconds())
++		}
+ 	}
+ 	out["controller"] = c
+ 	answer(w, out)
+ }
+ 
++// HeardFile is written by the agent at each good answer of the controller.
++const HeardFile = "/var/run/unifi-heard"
++
+ // state is the agent's (package device), as far as the page shows it.
+ func (s *Server) state() (st struct {
+ 	InformURL string `json:"inform_url"`
+@@ -483,7 +511,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -1617,7 +1767,7 @@ index 78819df..3d90651 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -667,6 +693,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -667,6 +699,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -1629,7 +1779,7 @@ index 78819df..3d90651 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -766,7 +797,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -766,7 +803,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {

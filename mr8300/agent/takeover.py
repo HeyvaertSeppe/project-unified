@@ -294,8 +294,8 @@ def lan(d, nets, gw, st, notes):
             used.add(vlan)
             x["vlan"], x["lan2"] = vlan, True
             own.setdefault("eth1", vlan)
-            notes.append("%s was on the second LAN port of the old gateway. Here it is on LAN 2. In UniFi, give this network a VLAN number (%d for example) before "
-                         "you adopt this box: a Gateway Max needs one." % (x["name"], vlan))
+            notes.append("%s was on the second LAN port of the old gateway. Here it is on LAN 2. UniFi does not send the networks of that port to a Gateway Max, so "
+                         "this router keeps them as they are now; see Networks." % x["name"])
         if n.get("gateway_type") == "switch":
             notes.append("%s is routed by a switch; that stays as it is." % x["name"])
             out.append(x)
