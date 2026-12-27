@@ -37,6 +37,8 @@ Every device has a page **Speed test**, with the download, the upload and the de
 | Linksys MR8300 | the router itself to the internet: your line |
 | Catalyst 3650, 2960 | your computer, through the switch, to the internet; and apart from that the switch itself. That second figure is low, because only its small processor does the work; the ports are much faster |
 
+- An access point with a router that has this software too (MR8300 from 1.0.16 on) has a second button, **Only to your router**. That leaves the internet out, so it shows how fast the mesh is. The result also says which way it went: over the mesh, or over the powerline.
+- When the connection falls away during a test, it waits and does it again.
 - A test takes about 20 seconds (on a 2960 up to a minute for the switch itself), and fills your internet line meanwhile. On a line of 100 Mbps it uses some 250 MB. It only runs when you press the button.
 - The other side is a server of [Cloudflare's speed test](https://speed.cloudflare.com), which sees your internet address, as every website does. Not the program of Ookla (Speedtest): its licence does not allow it on routers and other network devices.
 - After many tests in a row Cloudflare wants a pause of some minutes; the page says so then.

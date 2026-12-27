@@ -1,8 +1,8 @@
 diff --git a/cmd/uow/acs.go b/cmd/uow/acs.go
-index c4609c4..4ed193d 100644
+index b979504..3894e91 100644
 --- a/cmd/uow/acs.go
 +++ b/cmd/uow/acs.go
-@@ -92,8 +92,7 @@ func pickACS(ap *openwrt.Client, wait time.Duration) bool {
+@@ -93,8 +93,7 @@ func pickACS(ap *openwrt.Client, wait time.Duration) bool {
  }
  
  // strongPicks: the channels chosen for radios on automatic, by radio, country
@@ -12,17 +12,35 @@ index c4609c4..4ed193d 100644
  var (
  	strongPicks = map[string]int{}
  	strongPath  string
-@@ -115,7 +114,7 @@ func strongest(ap *openwrt.Client, sec, country, ht string) int {
+@@ -108,7 +107,7 @@ func loadStrong(path string) {
+ }
+ 
+ // strongAlways: the button on the page. The strongest channel then goes before
+-// the one that UniFi chose, and may be one with radar.
++// the one that UniFi chose, and may be one with radar on every device.
+ func strongAlways(ap *openwrt.Client) bool {
+ 	out, err := ap.Run("uci -q get unifi-openwrt.main.strong || true")
+ 	return err == nil && strings.TrimSpace(string(out)) == "1"
+@@ -116,7 +115,7 @@ func strongAlways(ap *openwrt.Client) bool {
+ 
+ func strongest(ap *openwrt.Client, sec, country, ht string, always bool) int {
+ 	key := sec + " " + country + " " + ht
+-	if always {
++	if always && !asGateway {
+ 		key += " radar"
+ 	}
+ 	if n := strongPicks[key]; n > 0 {
+@@ -126,7 +125,7 @@ func strongest(ap *openwrt.Client, sec, country, ht string, always bool) int {
  	if err != nil {
  		return 0
  	}
--	n := openwrt.StrongestChannel(chans, ht, false, scans.bssPerChannel())
-+	n := openwrt.StrongestChannel(chans, ht, asGateway, scans.bssPerChannel())
+-	n := openwrt.StrongestChannel(chans, ht, always, scans.bssPerChannel())
++	n := openwrt.StrongestChannel(chans, ht, asGateway || always, scans.bssPerChannel())
  	if n > 0 {
  		strongPicks[key] = n
  		if b, err := json.Marshal(strongPicks); err == nil && strongPath != "" {
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index f8ee5b0..1815d7a 100644
+index 584201c..6f68e74 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -47,6 +47,7 @@ import (
@@ -163,7 +181,7 @@ index f8ee5b0..1815d7a 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -1098,6 +1133,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -1099,6 +1134,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -171,7 +189,7 @@ index f8ee5b0..1815d7a 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1216,6 +1252,47 @@ var detectedUplink string
+@@ -1217,6 +1253,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -219,7 +237,7 @@ index f8ee5b0..1815d7a 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1487,26 +1564,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1488,26 +1565,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			serve = true
  		}
  	}
@@ -264,7 +282,7 @@ index f8ee5b0..1815d7a 100644
  		parent := "any parent"
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
-@@ -1701,6 +1787,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1702,6 +1788,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -3035,7 +3053,7 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index e9a6b98..503baf9 100644
+index 03c930e..a25ff6f 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -44,7 +44,23 @@ socket() {
@@ -3062,7 +3080,7 @@ index e9a6b98..503baf9 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -86,39 +102,53 @@ drop() {
+@@ -86,41 +102,55 @@ drop() {
  serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
  unserve() {
  	serving || return 0
@@ -3094,9 +3112,7 @@ index e9a6b98..503baf9 100644
 +	[ "$(cat /sys/class/net/$1/operstate 2>/dev/null)" != up ] || return 1
 +	set -- $(iw dev "$1" info 2>/dev/null | sed -n 's/.*channel \([0-9]*\) .*/\1/p')
 +	[ "${1:-0}" -ge 52 ] && [ "$1" -le 144 ]
- }
--serve() {
--	uci -q delete wireless.$AP
++}
 +aired() { # section, radio
 +	local i
 +	[ -n "$2" ] || return 0
@@ -3114,17 +3130,7 @@ index e9a6b98..503baf9 100644
 +# UniFi hides the name of the mesh. Here it can be seen: a hidden one is only found by asking for it, which is
 +# not allowed on a radar channel (52 to 144), and an answer that gets lost means no mesh.
 +sender() { # section, radio
- 	uci batch <<UCI
--set wireless.$AP=wifi-iface
--set wireless.$AP.device='$MESH_RADIO'
--set wireless.$AP.mode='ap'
--set wireless.$AP.network='lan'
--set wireless.$AP.ssid='$MESH_SSID'
--set wireless.$AP.hidden='$(veil "$MESH_RADIO")'
--set wireless.$AP.encryption='psk2+ccmp'
--set wireless.$AP.key='$MESH_PSK'
--set wireless.$AP.wds='1'
--set wireless.$AP.vendor_elements='$MESH_IE'
++	uci batch <<UCI
 +set wireless.$1=wifi-iface
 +set wireless.$1.device='$2'
 +set wireless.$1.mode='ap'
@@ -3135,19 +3141,35 @@ index e9a6b98..503baf9 100644
 +set wireless.$1.key='$MESH_PSK'
 +set wireless.$1.wds='1'
 +set wireless.$1.vendor_elements='$MESH_IE'
- UCI
-+}
-+serve() {
++set wireless.$1.disassoc_low_ack='0'
++UCI
+ }
+ # disassoc_low_ack 0: some lost answers on a full line are no reason to send the other AP away: everything behind it would be gone.
+ serve() {
+-	uci -q delete wireless.$AP
+-	uci batch <<UCI
+-set wireless.$AP=wifi-iface
+-set wireless.$AP.device='$MESH_RADIO'
+-set wireless.$AP.mode='ap'
+-set wireless.$AP.network='lan'
+-set wireless.$AP.ssid='$MESH_SSID'
+-set wireless.$AP.hidden='$(veil "$MESH_RADIO")'
+-set wireless.$AP.encryption='psk2+ccmp'
+-set wireless.$AP.key='$MESH_PSK'
+-set wireless.$AP.wds='1'
+-set wireless.$AP.vendor_elements='$MESH_IE'
+-set wireless.$AP.disassoc_low_ack='0'
+-UCI
 +	uci -q delete wireless.$AP; uci -q delete wireless.${AP}2
 +	sender $AP "$MESH_RADIO"
 +	[ -z "$MESH_ALSO" ] || sender ${AP}2 "$MESH_ALSO"
  	uci commit wireless; wifi reload
  	logger -t unifi-mesh "offering the mesh to other APs"
  }
-@@ -130,7 +160,14 @@ offer() {
+@@ -132,7 +162,14 @@ offer() {
  		none=0 have=$((have + 1))
  		[ $have -ge 5 ] || return
- 		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] &&
+ 		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)|$(uci -q get wireless.$AP.disassoc_low_ack)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE|0" ] &&
 -			{ [ $((have % 15)) != 0 ] || veils $AP "$MESH_RADIO"; } || serve
 +			[ "$(uci -q get wireless.${AP}2.device)" = "$MESH_ALSO" ] &&
 +			[ "$(uci -q get wireless.$AP.hidden)" = 0 ] || { silent=0 silent2=0; serve; return; }
@@ -3160,7 +3182,7 @@ index e9a6b98..503baf9 100644
  	else
  		have=0 none=$((none + 1))
  		[ $none -ge 3 ] && unserve "no uplink"
-@@ -138,6 +175,8 @@ offer() {
+@@ -140,6 +177,8 @@ offer() {
  }
  have=0
  none=0
@@ -3169,7 +3191,7 @@ index e9a6b98..503baf9 100644
  join() {
  	uci -q delete wireless.$STA
  	uci batch <<UCI
-@@ -405,11 +444,9 @@ while :; do
+@@ -417,11 +456,9 @@ while :; do
  		sleep 5
  		continue
  	fi
@@ -3184,7 +3206,7 @@ index e9a6b98..503baf9 100644
  	if wired; then
  		lost=0 down=0 wait=60
  		meshing && drop "wired uplink back"
-@@ -419,8 +456,6 @@ while :; do
+@@ -431,8 +468,6 @@ while :; do
  		[ $lost -ge 20 ] && ! meshing && join
  		up=0
  		meshing && linked && up=1
@@ -3193,7 +3215,7 @@ index e9a6b98..503baf9 100644
  		offer $up
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
-@@ -471,11 +506,12 @@ func MeshAccept(serials ...string) []string {
+@@ -483,11 +518,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -3210,7 +3232,7 @@ index e9a6b98..503baf9 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -486,10 +522,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -498,10 +534,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}
@@ -3235,6 +3257,18 @@ index 8f9ddd4..675577f 100644
  	"get wireless.unifi_meshap."*) sed -n "s/^set $2='\(.*\)'$/\1/p" "$D/s_unifi_meshap" 2>/dev/null ;;
  	"delete wireless."*) s=${2#wireless.}; [ -e "$D/s_$s" ] && { rm "$D/s_$s"; echo "$T -$s" >> "$D/log"; } ;;
  	batch*) cat > "$D/b"; s=$(sed -n 's/^set wireless\.\([a-z_]*\)=wifi-iface$/\1/p' "$D/b"); mv "$D/b" "$D/s_$s"; echo "$T +$s" >> "$D/log" ;;
+diff --git a/internal/translate/align.go b/internal/translate/align.go
+index 3470a45..bb70dbb 100644
+--- a/internal/translate/align.go
++++ b/internal/translate/align.go
+@@ -41,6 +41,7 @@ func align(cfg Cfg, f Features) (Features, bool) {
+ 	}
+ 	f.Phys, f.Sections = renamed(f.Phys, names), renamed(f.Sections, names)
+ 	f.TxPower, f.APVLAN = renamed(f.TxPower, names), renamed(f.APVLAN, names)
++	f.Channels = renamed(f.Channels, names)
+ 	return f, true
+ }
+ 
 diff --git a/internal/translate/enterprise.go b/internal/translate/enterprise.go
 index 3873765..6e747e4 100644
 --- a/internal/translate/enterprise.go
@@ -3313,7 +3347,7 @@ index 0000000..2aa2617
 +	}
 +}
 diff --git a/internal/translate/translate.go b/internal/translate/translate.go
-index 1a97824..24ec007 100644
+index 990e762..1ee140b 100644
 --- a/internal/translate/translate.go
 +++ b/internal/translate/translate.go
 @@ -125,6 +125,13 @@ type Features struct {
@@ -3330,7 +3364,7 @@ index 1a97824..24ec007 100644
  	// Force11k: 802.11k on for every WLAN, whatever the controller sends
  	// (-force-11k). The controller's WLAN field rrm_enabled has no switch
  	// in its UI, so system_cfg says 11k.status=disabled unless it was set
-@@ -184,6 +191,9 @@ type Features struct {
+@@ -187,6 +194,9 @@ type Features struct {
  // (openwrt/mesh.go) adds and removes it, not the plan.
  const MeshAP = "unifi_meshap"
  
@@ -3340,7 +3374,7 @@ index 1a97824..24ec007 100644
  // Plan computes the UCI changes that make the AP match system_cfg. Settings
  // the AP cannot honour are clamped (left off) and noted.
  // quiet is cfg with every WLAN off. (Not left out: then their VLANs would go
-@@ -242,6 +252,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -249,6 +259,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  		if ch := cfg[p+"channel"]; ch != "" {
  			want["channel"] = ch // "auto" or a number
@@ -3353,7 +3387,7 @@ index 1a97824..24ec007 100644
  		}
  		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
  			want["htmode"] = ht
-@@ -545,7 +561,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -559,7 +575,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  			continue
  		}
  		s := strings.TrimPrefix(key, "wireless.")
@@ -3362,7 +3396,7 @@ index 1a97824..24ec007 100644
  			continue
  		}
  		if !wanted[iface{cur[key+".ssid"], cur[key+".device"]}] && cur[key+".disabled"] != "1" {
-@@ -554,9 +570,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -568,9 +584,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  	}
  
@@ -4412,10 +4446,10 @@ index 0000000..5b37321
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index ca6e467..755b792 100644
+index e2ea6ef..a0c4b26 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
-@@ -328,8 +328,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
+@@ -338,8 +338,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
  const el=(t,text,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;return e}
  let st=null, page='overview', timer=0, sum='', product='Access point', ctouched=false
  
@@ -4426,8 +4460,8 @@ index ca6e467..755b792 100644
   if(data!==undefined){o.method='POST';o.body=JSON.stringify(data)}
   let r
   try{r=await fetch('/api/'+path,o)}catch(e){throw Error('The access point does not answer.')}
-@@ -503,15 +504,20 @@ async function measure(data){
- $('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
+@@ -517,15 +518,20 @@ $('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
+ $('#sgo3').onclick=()=>measure({do:'start',to:'router'})
  
  // updates: what is going on may have been started in UniFi or by the clock
 -let fast=0
@@ -4450,7 +4484,7 @@ index ca6e467..755b792 100644
    'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
   $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
   if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
-@@ -522,7 +528,7 @@ async function updates(u){
+@@ -536,7 +542,7 @@ async function updates(u){
   $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
   $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
   clearTimeout(fast)
@@ -4459,7 +4493,7 @@ index ca6e467..755b792 100644
   if(d.what)fast=setTimeout(updates,1200)
  }
  $('#oshow').onclick=()=>show('firmware')
-@@ -546,7 +552,7 @@ $('#sgo').onclick=async()=>{
+@@ -587,7 +593,7 @@ $('#sgo').onclick=async()=>{
   $('#serr').hidden=true;$('#sgo').disabled=true
   try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
  }
@@ -4468,7 +4502,7 @@ index ca6e467..755b792 100644
  
  // firmware
  const drop=$('#drop')
-@@ -586,7 +592,7 @@ $('#install').onclick=async()=>{
+@@ -627,7 +633,7 @@ $('#install').onclick=async()=>{
   }catch(e){bad(e.message)}
   $('#install').disabled=false
  }
@@ -4477,7 +4511,7 @@ index ca6e467..755b792 100644
   clearInterval(timer);reset()
   $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
   const t0=Date.now(),bar=$('#wbar i')
-@@ -596,6 +602,9 @@ function wait(title,text,secs,leave){
+@@ -637,6 +643,9 @@ function wait(title,text,secs,leave){
    bar.style.width=Math.min(100,100*s/secs)+'%'
    if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
    if(s<8)return
@@ -4577,7 +4611,7 @@ index f2d8d3e..e7f8d82 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index f77d7e0..1001a73 100644
+index bdb86d3..15e1329 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -51,7 +51,7 @@ const (
@@ -4629,9 +4663,9 @@ index f77d7e0..1001a73 100644
 +	mux.HandleFunc("/api/gateway", s.with(false, s.half))
 +	mux.HandleFunc("/api/adblock", s.with(false, s.adblock))
  	mux.HandleFunc("POST /api/driver", s.with(false, s.driverDo))
- 	mux.HandleFunc("GET /api/speed", s.with(false, s.speedState))
- 	mux.HandleFunc("POST /api/speed", s.with(false, s.speedDo))
-@@ -250,6 +266,9 @@ func (s *Server) product() string {
+ 	mux.HandleFunc("GET /api/range", s.with(false, s.rangeState))
+ 	mux.HandleFunc("POST /api/range", s.with(false, s.rangeDo))
+@@ -254,6 +270,9 @@ func (s *Server) product() string {
  	b := s.read("/tmp/sysinfo/board_name")
  	_, b, _ = strings.Cut(b, ",")
  	b, _, _ = strings.Cut(b, "-v")
@@ -4641,7 +4675,7 @@ index f77d7e0..1001a73 100644
  	if b == "" {
  		return "Access point"
  	}
-@@ -459,7 +478,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+@@ -463,7 +482,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
  	}
  	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
  		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
@@ -4654,7 +4688,7 @@ index f77d7e0..1001a73 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -698,7 +721,11 @@ func (s *Server) state() (st struct {
+@@ -702,7 +725,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -4667,7 +4701,7 @@ index f77d7e0..1001a73 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -884,6 +911,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -888,6 +915,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -4679,7 +4713,7 @@ index f77d7e0..1001a73 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -983,7 +1015,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -987,7 +1019,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {
@@ -4688,7 +4722,7 @@ index f77d7e0..1001a73 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
-@@ -999,7 +1031,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -1003,7 +1035,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  // network and this program.
  func (s *Server) flash(args ...string) error {
  	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))

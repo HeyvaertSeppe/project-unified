@@ -126,7 +126,22 @@ This works between these access points, a [Linksys MR8300](../mr8300/README.md) 
 2. Look at **Mesh** on the page of this access point: the signal, how wide the channel is, and at what rate it sends and receives. Those rates are over the air; a bit more than half is left for data. So 360 Mbps gives at most about 200, and 867 Mbps about 500.
 3. Weaker than about -70 dBm, for example through several walls? Then 40 MHz holds better. Moving one of the two a few metres, or away from metal, does more than any setting.
 
+4. Compare with **Speed test**: *Only to your router* is the mesh alone, *Start* the mesh and the internet. Is the first much higher? Then your internet line is the limit, not the mesh.
+5. Did the mesh fall away? *Overview*, **What happened**, says when, and why as far as the radio tells it.
+
+**Use 1.1.10 or newer for a [wireless bridge](#wireless-bridge-for-a-switch).** In older versions the 5 GHz radio could get the settings of the 2.4 GHz one after a restart, and then sent only 20 MHz wide.
+And update an MR8300 to 1.0.16: before that, it could send an access point away when some answers got lost on a full line.
+
 The speed test on the access point itself shows less than the mesh can do, because its small processor has to make all the traffic (the page says so when that is the limit). A computer on the cable behind it gives the true figure.
+
+### Range
+
+*Overview* has a part **Range**: the country, what each radio sends, what the law allows there on that channel, and what the best channel allows. In Europe that is 23 dBm on channels 36 to 48 and 27 dBm on 100 to 140, which is two and a half times as much.
+
+- **Use the strongest channel** goes to such a channel, also when UniFi asks for another one. The 5 GHz Wi-Fi is away for one to three minutes, because on those channels a radio must listen for radar first. The same button goes back to the channel of UniFi.
+- On *Auto* in UniFi this access point leaves the channels with radar out by itself; the button includes them. An MR8300 uses them on *Auto* too.
+- An access point that is connected to a mesh follows the channel of the other side. Change it there.
+- The country is the one that is set in UniFi. More than the law of that country allows is not possible, on purpose.
 
 ### The Wi-Fi driver
 

@@ -121,7 +121,7 @@ What you change about these networks in UniFi has no effect on the router.
 **As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
 5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm. After a start such a channel first has to listen for radar, for one minute or ten.
 The name of the mesh is visible, as a network `vwire-` with a row of letters and digits. UniFi hides it, but a hidden one is only found by asking, which is not allowed on those channels. Nobody can join it without the key, which UniFi made and only your access points have.
-A narrower channel (40 MHz in place of 80) reaches a little further and is half as fast. For a [fast mesh](../eap245/README.md#a-fast-mesh), choose **80 MHz** at the 5 GHz *Channel Width*. More power than the law allows is not possible, on purpose.
+A narrower channel (40 MHz in place of 80) reaches a little further and is half as fast. For a [fast mesh](../eap245/README.md#a-fast-mesh), choose **80 MHz** at the 5 GHz *Channel Width*. *Overview*, **Range** on the page shows what is allowed and has a button for the strongest channel ([more](../eap245/README.md#range)). More power than the law allows is not possible, on purpose.
 
 **The WiFiman app** and other programs that look for UniFi devices get the answer *Gateway Max*, from 1.0.4 on. Before, WiFiman went by the maker of the MAC address and called it a Belkin router.
 
