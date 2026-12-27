@@ -3302,7 +3302,7 @@ index 1a97824..24ec007 100644
  	seen := map[string]bool{}
  	for k := range cfg {
 diff --git a/internal/update/update.go b/internal/update/update.go
-index 10e8177..a90042f 100644
+index 10e8177..e2125b0 100644
 --- a/internal/update/update.go
 +++ b/internal/update/update.go
 @@ -65,6 +65,11 @@ type Release struct {
@@ -3326,19 +3326,66 @@ index 10e8177..a90042f 100644
  )
  
  // Newer tells whether version a is newer than b.
-@@ -198,8 +203,9 @@ func short(err error) error {
+@@ -198,20 +203,64 @@ func short(err error) error {
  	return err
  }
  
 -// Newest reads the list and gives the release of a device.
 -func (s *Source) Newest(ctx context.Context, device string) (*Release, error) {
+-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+-	defer cancel()
+-	a, err := s.get(ctx, s.Base+"dist/versions.txt")
+-	if err != nil {
+-		return nil, err
++// tries does something with the network up to three times. A connection can
++// stop without a word, as when the Wi-Fi or the mesh drops: a try in which
++// nothing comes for quiet ends, and alive says that something came.
++func tries(ctx context.Context, do func(ctx context.Context, alive func()) error) (err error) {
++	for n := 0; n < 3; n++ {
++		if n > 0 {
++			select {
++			case <-ctx.Done():
++				return err
++			case <-time.After(pause):
++			}
++		}
++		c, cancel := context.WithCancel(ctx)
++		t := time.AfterFunc(quiet, cancel)
++		err = do(c, func() { t.Reset(quiet) })
++		stalled := c.Err() != nil && ctx.Err() == nil
++		t.Stop()
++		cancel()
++		if stalled && err != nil {
++			err = errors.New("the connection to GitHub stopped; try again")
++		}
++		if err == nil || errors.Is(err, ErrNotYet) || errors.Is(err, ErrChanged) {
++			return err
++		}
+ 	}
+-	defer a.Body.Close()
+-	b, err := io.ReadAll(io.LimitReader(a.Body, 64<<10))
++	return err
++}
++
++var quiet, pause = 20 * time.Second, 2 * time.Second
++
++func (s *Source) list(ctx context.Context) (b []byte, err error) {
++	err = tries(ctx, func(ctx context.Context, alive func()) error {
++		a, err := s.get(ctx, s.Base+"dist/versions.txt")
++		if err != nil {
++			return err
++		}
++		defer a.Body.Close()
++		b, err = io.ReadAll(io.LimitReader(a.Body, 64<<10))
++		return err
++	})
++	return b, err
++}
++
 +// Newest reads the list and gives the release of a device. base names the
 +// OpenWrt that is on it ("" = not known), for the package without a restart.
 +func (s *Source) Newest(ctx context.Context, device, base string) (*Release, error) {
- 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
- 	defer cancel()
- 	a, err := s.get(ctx, s.Base+"dist/versions.txt")
-@@ -211,7 +217,14 @@ func (s *Source) Newest(ctx context.Context, device string) (*Release, error) {
++	b, err := s.list(ctx)
  	if err != nil {
  		return nil, err
  	}
@@ -3354,11 +3401,57 @@ index 10e8177..a90042f 100644
  }
  
  // Fetch writes the file of a release to path, or an error and nothing. so far
+@@ -219,12 +268,19 @@ func (s *Source) Newest(ctx context.Context, device string) (*Release, error) {
+ func (s *Source) Fetch(ctx context.Context, r *Release, path string, sofar func(n int64)) (err error) {
+ 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+ 	defer cancel()
+-	a, err := s.get(ctx, s.Base+r.File)
+-	if err != nil {
+-		return err
+-	}
+-	defer a.Body.Close()
+-	return Save(Count(a.Body, sofar), r.Size, r.SHA256, path)
++	return tries(ctx, func(ctx context.Context, alive func()) error {
++		a, err := s.get(ctx, s.Base+r.File)
++		if err != nil {
++			return err
++		}
++		defer a.Body.Close()
++		return Save(Count(a.Body, func(n int64) {
++			alive()
++			if sofar != nil {
++				sofar(n)
++			}
++		}), r.Size, r.SHA256, path)
++	})
+ }
+ 
+ // Download writes any other file to path; what it is has to be checked after.
 diff --git a/internal/update/update_test.go b/internal/update/update_test.go
-index 37fc391..a9d3472 100644
+index 37fc391..22e1561 100644
 --- a/internal/update/update_test.go
 +++ b/internal/update/update_test.go
-@@ -51,7 +51,7 @@ func TestOnlyHTTPS(t *testing.T) {
+@@ -3,8 +3,11 @@
+ package update
+ 
+ import (
++	"bytes"
+ 	"context"
++	"crypto/sha256"
+ 	"errors"
++	"fmt"
+ 	"io"
+ 	"net/http"
+ 	"net/http/httptest"
+@@ -12,6 +15,7 @@ import (
+ 	"path/filepath"
+ 	"strings"
+ 	"testing"
++	"time"
+ )
+ 
+ func TestNewer(t *testing.T) {
+@@ -51,7 +55,7 @@ func TestOnlyHTTPS(t *testing.T) {
  	asked := false
  	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
  	defer plain.Close()
@@ -3367,7 +3460,7 @@ index 37fc391..a9d3472 100644
  		t.Error("read without TLS")
  	}
  	// an unknown certificate
-@@ -61,14 +61,14 @@ func TestOnlyHTTPS(t *testing.T) {
+@@ -61,14 +65,14 @@ func TestOnlyHTTPS(t *testing.T) {
  	}))
  	defer safe.Close()
  	s := NewSource(safe.URL)
@@ -3384,7 +3477,7 @@ index 37fc391..a9d3472 100644
  		t.Error(err)
  	}
  }
-@@ -96,13 +96,28 @@ func TestFormerName(t *testing.T) {
+@@ -96,13 +100,28 @@ func TestFormerName(t *testing.T) {
  			}
  			return 404, ""
  		})}
@@ -3414,6 +3507,42 @@ index 37fc391..a9d3472 100644
  func TestSave(t *testing.T) {
  	p := filepath.Join(t.TempDir(), "f")
  	const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+@@ -118,3 +137,35 @@ func TestSave(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func init() { pause = time.Millisecond }
++
++// A connection that stops halfway without a word: the next try gets the file, and nobody waits for a quarter of an hour.
++func TestStalled(t *testing.T) {
++	defer func(q time.Duration) { quiet = q }(quiet)
++	quiet = 100 * time.Millisecond
++	file, n, stall := bytes.Repeat([]byte("build "), 1000), 0, 2
++	g := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if n++; n <= stall {
++			if n%2 == 1 {
++				w.Write(file[:100])
++				w.(http.Flusher).Flush()
++			}
++			<-r.Context().Done()
++			return
++		}
++		w.Write(file)
++	}))
++	defer g.Close()
++	s := NewSource(g.URL)
++	s.Client = g.Client()
++	r := &Release{File: "dist/x", Size: int64(len(file)), SHA256: fmt.Sprintf("%x", sha256.Sum256(file))}
++	path := filepath.Join(t.TempDir(), "x")
++	if err := s.Fetch(context.Background(), r, path, nil); err != nil || n != 3 {
++		t.Fatal(err, n)
++	}
++	n, stall = 0, 9
++	if err := s.Fetch(context.Background(), r, path, nil); err == nil || n != 3 || !strings.Contains(err.Error(), "stopped") {
++		t.Fatal(err, n)
++	}
++}
 diff --git a/internal/webui/gateway.go b/internal/webui/gateway.go
 new file mode 100644
 index 0000000..54419e9
@@ -4200,10 +4329,36 @@ index 0000000..5b37321
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index e655e39..eca3b46 100644
+index e655e39..04f79d9 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
-@@ -444,7 +444,7 @@ async function updates(u){
+@@ -293,8 +293,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
+ const el=(t,text,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;return e}
+ let st=null, page='overview', timer=0, sum='', product='Access point', ctouched=false
+ 
+-async function api(path,data,raw){
++async function api(path,data,raw,secs){
+  const o={headers:{'X-AP':'1'},cache:'no-store'}
++ if(secs){const c=new AbortController();o.signal=c.signal;setTimeout(()=>c.abort(),secs*1000)}
+  if(data!==undefined){o.method='POST';o.body=JSON.stringify(data)}
+  let r
+  try{r=await fetch('/api/'+path,o)}catch(e){throw Error('The access point does not answer.')}
+@@ -436,15 +437,20 @@ act('#forget','Forget the controller? The access point then looks for one again.
+ act('#reset','Reset everything? You sign in with admin / admin afterwards.',async()=>{await api('reset',{});wait('Resetting','This page comes back by itself. Its address can change.',180)})
+ 
+ // updates: what is going on may have been started in UniFi or by the clock
+-let fast=0
++let fast=0,ours=''
+ const day=t=>new Date(t).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})
+ async function updates(u){
+- try{u=u||await api('update')}catch(e){return}
++ // one answer can get lost, as when the Wi-Fi drops: then it asks again, or this page would stand still for ever
++ if(!u)try{u=await api('update',undefined,false,6)}catch(e){
++  if(!$('#app').hidden&&!$('#udo').hidden){$('#udotext').textContent='No answer just now. The update goes on, and this page asks again.';clearTimeout(fast);fast=setTimeout(updates,2000)}
++  return}
++ if(ours&&u.version&&u.version!=ours)return location.reload() // the new version is there, with its own page
++ ours=u.version||ours
+  const n=u.new,d=u.doing,known=!!u.version
   $('#updates').hidden=$('#ucard').hidden=!known
   $('#offer').hidden=!n;if(n){$('#oname').textContent='Version '+n.version+' is available';$('#onews').textContent=n.news}
   $('#uname').textContent=n?'Version '+n.version+' is available':u.mode=='off'?'Updates are off':'Software updates'
@@ -4212,7 +4367,7 @@ index e655e39..eca3b46 100644
    'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
   $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
   if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
-@@ -455,7 +455,7 @@ async function updates(u){
+@@ -455,7 +461,7 @@ async function updates(u){
   $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
   $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
   clearTimeout(fast)
@@ -4221,7 +4376,7 @@ index e655e39..eca3b46 100644
   if(d.what)fast=setTimeout(updates,1200)
  }
  $('#oshow').onclick=()=>show('firmware')
-@@ -472,7 +472,7 @@ $('#sgo').onclick=async()=>{
+@@ -472,7 +478,7 @@ $('#sgo').onclick=async()=>{
   $('#serr').hidden=true;$('#sgo').disabled=true
   try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
  }
@@ -4230,7 +4385,7 @@ index e655e39..eca3b46 100644
  
  // firmware
  const drop=$('#drop')
-@@ -512,7 +512,7 @@ $('#install').onclick=async()=>{
+@@ -512,7 +518,7 @@ $('#install').onclick=async()=>{
   }catch(e){bad(e.message)}
   $('#install').disabled=false
  }
@@ -4239,7 +4394,7 @@ index e655e39..eca3b46 100644
   clearInterval(timer);reset()
   $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
   const t0=Date.now(),bar=$('#wbar i')
-@@ -522,6 +522,9 @@ function wait(title,text,secs,leave){
+@@ -522,6 +528,9 @@ function wait(title,text,secs,leave){
    bar.style.width=Math.min(100,100*s/secs)+'%'
    if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
    if(s<8)return
@@ -4250,7 +4405,7 @@ index e655e39..eca3b46 100644
    if(!ok)gone=true
    else if(gone){clearInterval(tick);location.reload()}
 diff --git a/internal/webui/update.go b/internal/webui/update.go
-index edce1b6..592c2b1 100644
+index edce1b6..b7b1ef2 100644
 --- a/internal/webui/update.go
 +++ b/internal/webui/update.go
 @@ -30,6 +30,9 @@ const (
@@ -4290,7 +4445,15 @@ index edce1b6..592c2b1 100644
  	file := s.path("/tmp/firmware.bin")
  	os.Remove(file) // of an earlier try or upload: it takes memory
  	os.Remove(s.path("/tmp/firmware-tplink.bin"))
-@@ -174,6 +181,29 @@ func (s *Server) Update(ctx context.Context) (err error) {
+@@ -158,6 +165,7 @@ func (s *Server) Update(ctx context.Context) (err error) {
+ 		}
+ 	}
+ 	log.Printf("UPDATE: fetching version %s", r.Version)
++	s.tell(doing{What: "Downloading"})
+ 	if err := s.source().Fetch(ctx, r, file, s.progress(r.Size, false)); err != nil {
+ 		return err
+ 	}
+@@ -174,6 +182,30 @@ func (s *Server) Update(ctx context.Context) (err error) {
  	return s.flash(file)
  }
  
@@ -4305,6 +4468,7 @@ index edce1b6..592c2b1 100644
 +		return errors.New(noRoom)
 +	}
 +	log.Printf("UPDATE: fetching version %s, which needs no restart", r.Version)
++	s.tell(doing{What: "Downloading"})
 +	if err := s.source().Fetch(ctx, r, file, s.progress(r.Size, false)); err != nil {
 +		return err
 +	}
@@ -4320,7 +4484,7 @@ index edce1b6..592c2b1 100644
  // lighten makes room in the memory of a small access point (128 MB): the other
  // one of the two programs stops, which is of no use during an update anyway.
  // The function that it gives starts it again, for when nothing is installed.
-@@ -355,7 +385,7 @@ func (s *Server) KeepUpdated() {
+@@ -355,7 +387,7 @@ func (s *Server) KeepUpdated() {
  				next = time.Now().Add(6*time.Hour + time.Duration(rand.Int63n(int64(time.Hour))))
  			}
  		}
