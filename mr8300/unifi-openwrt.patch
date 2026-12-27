@@ -3053,10 +3053,10 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 03c930e..a25ff6f 100644
+index 03c930e..62a97c6 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
-@@ -44,7 +44,23 @@ socket() {
+@@ -44,7 +44,24 @@ socket() {
  	return 2
  }
  BOARD=/etc/board.json
@@ -3069,7 +3069,8 @@ index 03c930e..a25ff6f 100644
 +			ip link set "$i" master switch0 || continue
 +			bridge vlan add dev "$i" vid 1 pvid untagged
 +		fi
-+		has=" $(bridge vlan show dev "$i" | grep -o '[0-9][0-9]*' | tr '\n' ' ')"
++		# without the name in front: the 2 in phy2-ap1.sta1 is no VLAN
++		has=" $(bridge vlan show dev "$i" | sed 's/^[^[:space:]]*//' | grep -o '[0-9][0-9]*' | tr '\n' ' ')"
 +		for v in $(ls /sys/class/net | sed -n 's/^switch0\.//p'); do
 +			case "$has" in *" $v "*) ;; *) bridge vlan add dev "$i" vid "$v" ;; esac
 +		done
@@ -3080,7 +3081,7 @@ index 03c930e..a25ff6f 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -86,41 +102,55 @@ drop() {
+@@ -86,41 +103,55 @@ drop() {
  serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
  unserve() {
  	serving || return 0
@@ -3166,7 +3167,7 @@ index 03c930e..a25ff6f 100644
  	uci commit wireless; wifi reload
  	logger -t unifi-mesh "offering the mesh to other APs"
  }
-@@ -132,7 +162,14 @@ offer() {
+@@ -132,7 +163,14 @@ offer() {
  		none=0 have=$((have + 1))
  		[ $have -ge 5 ] || return
  		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)|$(uci -q get wireless.$AP.disassoc_low_ack)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE|0" ] &&
@@ -3182,7 +3183,7 @@ index 03c930e..a25ff6f 100644
  	else
  		have=0 none=$((none + 1))
  		[ $none -ge 3 ] && unserve "no uplink"
-@@ -140,6 +177,8 @@ offer() {
+@@ -140,6 +178,8 @@ offer() {
  }
  have=0
  none=0
@@ -3191,7 +3192,7 @@ index 03c930e..a25ff6f 100644
  join() {
  	uci -q delete wireless.$STA
  	uci batch <<UCI
-@@ -417,11 +456,9 @@ while :; do
+@@ -417,11 +457,9 @@ while :; do
  		sleep 5
  		continue
  	fi
@@ -3206,7 +3207,7 @@ index 03c930e..a25ff6f 100644
  	if wired; then
  		lost=0 down=0 wait=60
  		meshing && drop "wired uplink back"
-@@ -431,8 +468,6 @@ while :; do
+@@ -431,8 +469,6 @@ while :; do
  		[ $lost -ge 20 ] && ! meshing && join
  		up=0
  		meshing && linked && up=1
@@ -3215,7 +3216,7 @@ index 03c930e..a25ff6f 100644
  		offer $up
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
-@@ -483,11 +518,12 @@ func MeshAccept(serials ...string) []string {
+@@ -483,11 +519,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -3232,7 +3233,7 @@ index 03c930e..a25ff6f 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -498,10 +534,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -498,10 +535,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}
@@ -3245,6 +3246,59 @@ index 03c930e..a25ff6f 100644
  	script := `set -e
  mkdir -p /etc/unifi-openwrt
  umask 077
+diff --git a/internal/openwrt/meshlinks_test.go b/internal/openwrt/meshlinks_test.go
+new file mode 100644
+index 0000000..7733672
+--- /dev/null
++++ b/internal/openwrt/meshlinks_test.go
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package openwrt
++
++import (
++	"os"
++	"os/exec"
++	"path/filepath"
++	"regexp"
++	"strings"
++	"testing"
++)
++
++// All VLANs go to an access point behind the mesh, also the one whose number is in the name of the link.
++func TestMeshLinkVLANs(t *testing.T) {
++	d := t.TempDir()
++	for _, n := range []string{"switch0", "switch0.2", "switch0.10", "switch0.20", "phy2-ap1.sta1"} {
++		if err := os.MkdirAll(filepath.Join(d, "net", n), 0o755); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := os.Symlink("../switch0", filepath.Join(d, "net/phy2-ap1.sta1/master")); err != nil {
++		t.Fatal(err)
++	}
++	fn := regexp.MustCompile(`(?ms)^links\(\) \{.*?^\}`).FindString(meshScript)
++	if fn == "" {
++		t.Fatal("no links()")
++	}
++	fn = strings.ReplaceAll(fn, "/sys/class/net", d+"/net")
++	run := func(has string) string {
++		out, err := exec.Command("sh", "-c", `bridge() { case "$2" in
++	show) printf 'port              vlan-id\n%s' "`+has+`" ;;
++	add) echo "$6" ;;
++esac; }
++`+fn+"\nlinks").CombinedOutput()
++		if err != nil {
++			t.Fatalf("%v: %s", err, out)
++		}
++		return strings.Join(strings.Fields(string(out)), " ")
++	}
++	if got := run("phy2-ap1.sta1     1 PVID Egress Untagged\n"); got != "10 2 20" && got != "2 10 20" {
++		t.Errorf("added %q", got)
++	}
++	if got := run("phy2-ap1.sta1     1 PVID Egress Untagged\n                  2\n                  10\n                  20\n"); got != "" {
++		t.Errorf("added again: %q", got)
++	}
++}
 diff --git a/internal/openwrt/meshsim_test.go b/internal/openwrt/meshsim_test.go
 index 8f9ddd4..675577f 100644
 --- a/internal/openwrt/meshsim_test.go
