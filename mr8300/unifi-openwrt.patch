@@ -22,7 +22,7 @@ index c4609c4..4ed193d 100644
  		strongPicks[key] = n
  		if b, err := json.Marshal(strongPicks); err == nil && strongPath != "" {
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 6693da3..2c9867d 100644
+index f8ee5b0..1815d7a 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -47,6 +47,7 @@ import (
@@ -117,7 +117,7 @@ index 6693da3..2c9867d 100644
  		version, name := x.S.Version, *hostname
  		found10001 = &answers{lan: lanAddr("br-lan", snap.IP, snap.Netmask), who: func() discovery.Identity {
  			return discovery.Identity{MAC: mac, Hostname: name, Model: model.Code, SysID: models.SysID(model.Code), Version: version, Uptime: uptime(), Adopted: adoptedNow.Load()}
-@@ -865,7 +888,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
+@@ -870,7 +893,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
  }
  
  // wifiAgain is when settings are tried again that were rolled back without
@@ -127,7 +127,7 @@ index 6693da3..2c9867d 100644
  var (
  	wifiAgain time.Time
  	settled   bool // the rollbacks of a former run are cancelled
-@@ -947,6 +971,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -952,6 +976,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	}
  	id, how, err := ap.Apply(r.Ops, ll, 5*time.Minute)
  	if err != nil {
@@ -137,7 +137,7 @@ index 6693da3..2c9867d 100644
  		log.Printf("APPLY FAILED (rollback armed if it got that far): %v", err)
  		if id != "" {
  			ap.RollbackNow(id)
-@@ -967,7 +994,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -972,7 +999,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	// 5-minute rollback.
  	ok, why := waitWifiHealth(ap.WifiHealth, time.Sleep)
  	cut := false
@@ -155,7 +155,7 @@ index 6693da3..2c9867d 100644
  		// The radios say nothing about the wired side: a change to the
  		// address (static to DHCP on a network without a DHCP server) can
  		// leave the AP with healthy radios and no way to the controller.
-@@ -1030,7 +1066,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -1035,7 +1071,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  		return
  	}
  	log.Printf("apply %s: confirmed (%s)", id, why)
@@ -163,7 +163,7 @@ index 6693da3..2c9867d 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -1093,6 +1128,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -1098,6 +1133,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -171,7 +171,7 @@ index 6693da3..2c9867d 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1211,6 +1247,47 @@ var detectedUplink string
+@@ -1216,6 +1252,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -219,7 +219,7 @@ index 6693da3..2c9867d 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1482,26 +1559,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1487,26 +1564,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			serve = true
  		}
  	}
@@ -264,7 +264,7 @@ index 6693da3..2c9867d 100644
  		parent := "any parent"
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
-@@ -1696,6 +1782,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1701,6 +1787,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -2953,10 +2953,10 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 8e6b677..bce47e7 100644
+index 3c38815..bb8c023 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
-@@ -41,7 +41,23 @@ socket() {
+@@ -43,7 +43,23 @@ socket() {
  	return 2
  }
  BOARD=/etc/board.json
@@ -2980,7 +2980,7 @@ index 8e6b677..bce47e7 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -67,39 +83,47 @@ drop() {
+@@ -69,39 +85,53 @@ drop() {
  serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
  unserve() {
  	serving || return 0
@@ -3005,23 +3005,29 @@ index 8e6b677..bce47e7 100644
 -	*) [ "$c" -ge 52 ] && [ "$c" -le 144 ] && echo 0 || echo 1 ;;
 -	esac
 +# Is the mesh on the air? Radar channels stay silent for one minute, some for ten, before they start.
++listens() { # for radar: on such a channel, and not up yet
++	[ "$(cat /sys/class/net/$1/operstate 2>/dev/null)" != up ] || return 1
++	set -- $(iw dev "$1" info 2>/dev/null | sed -n 's/.*channel \([0-9]*\) .*/\1/p')
++	[ "${1:-0}" -ge 52 ] && [ "$1" -le 144 ]
+ }
+-veils() { # section, radio: as it should be now?
+-	[ -z "$2" ] || [ "$(uci -q get wireless.$1.hidden)" = "$(veil "$2")" ]
 +aired() { # section, radio
 +	local i
 +	[ -n "$2" ] || return 0
 +	i=$(ubus call network.wireless status 2>/dev/null | jsonfilter -e "@.*.interfaces[@.section='$1'].ifname" 2>/dev/null)
 +	[ -n "$i" ] || return 1
++	listens "${i%-ap*}-ap0" && return 0
 +	case "$(ubus call "hostapd.$i" get_status 2>/dev/null | jsonfilter -e @.status)" in DFS|ACS|HT_SCAN|COUNTRY_UPDATE) return 0 ;; esac
 +	[ "$(cat /sys/class/net/$i/operstate 2>/dev/null)" = up ]
  }
--veils() { # section, radio: as it should be now?
--	[ -z "$2" ] || [ "$(uci -q get wireless.$1.hidden)" = "$(veil "$2")" ]
+-serve() {
+-	uci -q delete wireless.$AP
 +again() { # radio
 +	[ "$(uci -q get wireless.$1.disabled)" != 1 ] || return 0
 +	logger -t unifi-mesh "the mesh is not on the air on $1: starting that radio again"
 +	wifi down "$1"; wifi up "$1"
- }
--serve() {
--	uci -q delete wireless.$AP
++}
 +# UniFi hides the name of the mesh. Here it can be seen: a hidden one is only found by asking for it, which is
 +# not allowed on a radar channel (52 to 144), and an answer that gets lost means no mesh.
 +sender() { # section, radio
@@ -3055,7 +3061,7 @@ index 8e6b677..bce47e7 100644
  	uci commit wireless; wifi reload
  	logger -t unifi-mesh "offering the mesh to other APs"
  }
-@@ -111,7 +135,14 @@ offer() {
+@@ -113,7 +143,14 @@ offer() {
  		none=0 have=$((have + 1))
  		[ $have -ge 5 ] || return
  		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] &&
@@ -3071,7 +3077,7 @@ index 8e6b677..bce47e7 100644
  	else
  		have=0 none=$((none + 1))
  		[ $none -ge 3 ] && unserve "no uplink"
-@@ -119,6 +150,8 @@ offer() {
+@@ -121,6 +158,8 @@ offer() {
  }
  have=0
  none=0
@@ -3080,7 +3086,7 @@ index 8e6b677..bce47e7 100644
  join() {
  	uci -q delete wireless.$STA
  	uci batch <<UCI
-@@ -379,11 +412,9 @@ while :; do
+@@ -381,11 +420,9 @@ while :; do
  		sleep 5
  		continue
  	fi
@@ -3095,7 +3101,7 @@ index 8e6b677..bce47e7 100644
  	if wired; then
  		lost=0 down=0 wait=60
  		meshing && drop "wired uplink back"
-@@ -393,8 +424,6 @@ while :; do
+@@ -395,8 +432,6 @@ while :; do
  		[ $lost -ge 20 ] && ! meshing && join
  		up=0
  		meshing && linked && up=1
@@ -3104,7 +3110,7 @@ index 8e6b677..bce47e7 100644
  		offer $up
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
-@@ -445,11 +474,12 @@ func MeshAccept(serials ...string) []string {
+@@ -447,11 +482,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -3121,7 +3127,7 @@ index 8e6b677..bce47e7 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -460,10 +490,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -462,10 +498,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}
@@ -4324,7 +4330,7 @@ index edce1b6..592c2b1 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 4095fd5..148f959 100644
+index 4095fd5..fa8d9cc 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -51,7 +51,7 @@ const (
@@ -4408,7 +4414,7 @@ index 4095fd5..148f959 100644
 -	b, _ := s.Run("logread", "-e", "uow", "-l", "200")
 +	what := "uow"
 +	if s.gateway() {
-+		what = `uow\|gateway`
++		what = `uow\|gateway\|unifi-mesh`
 +	}
 +	b, _ := s.Run("logread", "-e", what, "-l", "200")
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
