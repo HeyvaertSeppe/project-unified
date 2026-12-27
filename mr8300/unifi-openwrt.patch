@@ -22,10 +22,31 @@ index c4609c4..4ed193d 100644
  		strongPicks[key] = n
  		if b, err := json.Marshal(strongPicks); err == nil && strongPath != "" {
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 2609ed4..0ea9683 100644
+index 6693da3..2c9867d 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
-@@ -89,6 +89,7 @@ func main() {
+@@ -47,6 +47,7 @@ import (
+ 	"syscall"
+ 	"time"
+ 
++	"github.com/antoniocosta/unifi-openwrt/internal/adblock"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/device"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/discovery"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/inform"
+@@ -87,6 +88,12 @@ func main() {
+ 	if os.Getenv("GOGC") == "" {
+ 		debug.SetGCPercent(25)
+ 	}
++	if len(os.Args) == 2 && os.Args[1] == "-adblock" { // a box that is a gateway: its ad blocker, a program of its own
++		if err := adblock.New("/etc/gateway/adblock.json", "/etc/adblock").Main(adblock.Socket); err != nil {
++			log.Fatal(err)
++		}
++		return
++	}
+ 	informURL := flag.String("url", "http://192.168.1.1:8080/inform", "controller inform URL (IP literal host), or \"auto\": the daemon on the AP looks for the controller")
+ 	console := flag.String("console", "192.168.1.1", "console host for read-only health checks")
+ 	macStr := flag.String("mac", "02:6f:77:72:74:01", "device MAC: made-up (02:...) without -ap; with -ap it must equal the AP's br-lan MAC")
+@@ -102,6 +109,7 @@ func main() {
  	flag.BoolVar(&bridgeMode, "bridge", false, "be a wireless bridge for a switch: always on the mesh, all VLANs on the cable, no Wi-Fi networks (with -mesh-uplink)")
  	flag.IntVar(&hwCaps, "hw-caps", 0, "hw_caps to claim (2 = LED colour, 16384 = LED brightness); 0 = the model's")
  	firmware := flag.String("firmware-version", "", "firmware version to report until the controller asks for an update (e.g. 99.99.99.99999, so that none is offered); empty = the model's")
@@ -33,7 +54,7 @@ index 2609ed4..0ea9683 100644
  	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
  	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
  	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
-@@ -185,6 +186,11 @@ func main() {
+@@ -198,6 +206,11 @@ func main() {
  			}
  			return
  		}
@@ -45,7 +66,7 @@ index 2609ed4..0ea9683 100644
  		if !strings.EqualFold(snap.MAC, mac.String()) {
  			log.Fatalf("refusing: -mac %s is not the AP's MAC (%s, %q)", mac, snap.MAC, snap.Model)
  		}
-@@ -195,8 +201,6 @@ func main() {
+@@ -208,8 +221,6 @@ func main() {
  		if len(snap.Radios) == 0 && len(snap.OffRadios) == 0 {
  			log.Printf("no Wi-Fi radio found: the UniFi will show this AP without radios (is a Wi-Fi driver installed, and rpcd-mod-iwinfo?)")
  		}
@@ -54,7 +75,7 @@ index 2609ed4..0ea9683 100644
  		if up := snap.UplinkPortName(); up != "" {
  			detectedUplink = up
  			switchPorts = snap.DownlinkPorts()
-@@ -235,6 +239,9 @@ func main() {
+@@ -248,6 +259,9 @@ func main() {
  			log.Fatal("-url auto needs the daemon on the AP (-ap local)")
  		}
  		seek = newSeeker(lanAddr("br-lan", snap.IP, snap.Netmask))
@@ -64,7 +85,7 @@ index 2609ed4..0ea9683 100644
  	}
  	myIP := ""
  	if snap != nil {
-@@ -313,6 +320,9 @@ func main() {
+@@ -326,6 +340,9 @@ func main() {
  			}
  			s.UplinkName, s.RearUplink = *uplinkName, model.RearUplinkPort()
  			dropJackUplink(s)
@@ -74,7 +95,7 @@ index 2609ed4..0ea9683 100644
  			if up := s.UplinkPortName(); up != "" {
  				detectedUplink = up
  				switchPorts = s.DownlinkPorts()
-@@ -329,6 +339,12 @@ func main() {
+@@ -342,6 +359,12 @@ func main() {
  			minRSSIKick(ap, s)
  			roamAssist(ap, s)
  			f := s.Fields(prev, info, radioCaps)
@@ -87,7 +108,7 @@ index 2609ed4..0ea9683 100644
  			scans.fields(f, s, info)
  			prev = s
  			return f
-@@ -340,7 +356,7 @@ func main() {
+@@ -353,7 +376,7 @@ func main() {
  	var found10001 *answers
  	var adoptedNow atomic.Bool
  	adoptedNow.Store(x.S.Adopted)
@@ -96,7 +117,7 @@ index 2609ed4..0ea9683 100644
  		version, name := x.S.Version, *hostname
  		found10001 = &answers{lan: lanAddr("br-lan", snap.IP, snap.Netmask), who: func() discovery.Identity {
  			return discovery.Identity{MAC: mac, Hostname: name, Model: model.Code, SysID: models.SysID(model.Code), Version: version, Uptime: uptime(), Adopted: adoptedNow.Load()}
-@@ -852,7 +868,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
+@@ -865,7 +888,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
  }
  
  // wifiAgain is when settings are tried again that were rolled back without
@@ -106,7 +127,7 @@ index 2609ed4..0ea9683 100644
  var (
  	wifiAgain time.Time
  	settled   bool // the rollbacks of a former run are cancelled
-@@ -934,6 +951,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -947,6 +971,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	}
  	id, how, err := ap.Apply(r.Ops, ll, 5*time.Minute)
  	if err != nil {
@@ -116,7 +137,7 @@ index 2609ed4..0ea9683 100644
  		log.Printf("APPLY FAILED (rollback armed if it got that far): %v", err)
  		if id != "" {
  			ap.RollbackNow(id)
-@@ -954,7 +974,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -967,7 +994,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	// 5-minute rollback.
  	ok, why := waitWifiHealth(ap.WifiHealth, time.Sleep)
  	cut := false
@@ -134,7 +155,7 @@ index 2609ed4..0ea9683 100644
  		// The radios say nothing about the wired side: a change to the
  		// address (static to DHCP on a network without a DHCP server) can
  		// leave the AP with healthy radios and no way to the controller.
-@@ -1017,7 +1046,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -1030,7 +1066,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  		return
  	}
  	log.Printf("apply %s: confirmed (%s)", id, why)
@@ -142,7 +163,7 @@ index 2609ed4..0ea9683 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -1080,6 +1108,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -1093,6 +1128,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -150,7 +171,7 @@ index 2609ed4..0ea9683 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1198,6 +1227,47 @@ var detectedUplink string
+@@ -1211,6 +1247,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -198,11 +219,15 @@ index 2609ed4..0ea9683 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1470,25 +1540,32 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1482,26 +1559,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+ 			serve = true
  		}
  	}
- 	serve = serve && !bridgeMode
+-	serve = serve && !bridgeMode
 -	radio := ""
++	// The router itself is always a good parent. UniFi can show Mesh Parent as on
++	// without ever having sent it; so there Wireless Meshing for the site is enough.
++	serve = (serve || asGateway) && !bridgeMode
 +	radio, also := "", ""
  	if out, err := ap.Run("uci show wireless"); err == nil {
 -		u := translate.ParseUCI(string(out))
@@ -239,7 +264,7 @@ index 2609ed4..0ea9683 100644
  		parent := "any parent"
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
-@@ -1683,6 +1760,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1696,6 +1782,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -363,6 +388,2293 @@ index 901ba34..876b148 100644
 +		w.round(false)
 +	}
 +	w.want(w.round(false), inf("192.168.1.11"))
++}
+diff --git a/internal/adblock/adblock_test.go b/internal/adblock/adblock_test.go
+new file mode 100644
+index 0000000..2405a33
+--- /dev/null
++++ b/internal/adblock/adblock_test.go
+@@ -0,0 +1,443 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package adblock
++
++import (
++	"context"
++	"encoding/binary"
++	"encoding/json"
++	"fmt"
++	"net"
++	"net/http"
++	"net/http/httptest"
++	"net/netip"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++)
++
++func parse(t *testing.T, own bool, text string) *Rules {
++	t.Helper()
++	l, err := Parse(strings.NewReader(text), own)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return l
++}
++
++func verdicts(t *testing.T, own *Rules, lists []*Rules, block, pass string) {
++	t.Helper()
++	for _, n := range strings.Fields(block) {
++		if a := Decide(n, own, lists); a.Verdict != Block {
++			t.Errorf("%s is not blocked: %+v", n, a)
++		}
++	}
++	for _, n := range strings.Fields(pass) {
++		if a := Decide(n, own, lists); a.Verdict == Block {
++			t.Errorf("%s is blocked: %+v", n, a)
++		}
++	}
++}
++
++func TestLists(t *testing.T) {
++	l := parse(t, false, `[Adblock Plus]
++! a comment
++# another
++||ads.example.com^
++@@||good.ads.example.com^
++||strong.example.org^$important
++@@||strong.example.org^
++|only.example.net^
++||star*.cdn.example.net^
++||*.below.example.net^
++/^ad\d+\.regex\.example$/
++||site.example.com^$third-party
++||path.example.com/banner^
++example.com##.banner
++0.0.0.0 hosts1.example hosts2.example # why
++127.0.0.1	localhost
++::1 ip6-localhost
++93.184.216.34 redirect.example
++plain.example
++*.wild.example
++address=/dnsmasq.example/#
++local=/dnsmasq2.example/
++||rewrite.example^$dnsrewrite=1.2.3.4
++/(?=lookahead)x/
++.
++||
++//
++@@
++$
++|
++`)
++	verdicts(t, nil, []*Rules{l}, `ads.example.com x.ads.example.com strong.example.org only.example.net star7.cdn.example.net a.starx.cdn.example.net
++		a.below.example.net ad12.regex.example hosts1.example hosts2.example plain.example a.wild.example dnsmasq.example a.dnsmasq.example dnsmasq2.example`,
++		`example.com good.ads.example.com x.good.ads.example.com notads.example.com a.only.example.net cdn.example.net site.example.com path.example.com
++		a.hosts1.example localhost redirect.example a.plain.example wild.example rewrite.example ad.regex.example below.example.net`)
++	if l.Count != 14 {
++		t.Errorf("%d rules, %d skipped", l.Count, l.Skipped)
++	}
++	verdicts(t, nil, []*Rules{parse(t, false, "||taken.back.example^\n||star*.back.example^\n||stays.back.example^\n||taken.back.example^$badfilter\n||star*.back.example^$badfilter\n@@||stays.back.example^$badfilter")},
++		"stays.back.example", "taken.back.example star1.back.example")
++	// an exception in one list holds for a rule of another
++	verdicts(t, nil, []*Rules{parse(t, false, "||a.example^"), parse(t, false, "@@||ok.a.example^")}, "a.example x.a.example", "ok.a.example")
++}
++
++func TestOwnRules(t *testing.T) {
++	own := parse(t, true, "ads.example\n@@fine.example\n@@||ok.big.example^\n10.0.0.5 nas.home\n||app.home^$dnsrewrite=10.0.0.6\nshop*.example\n# note\n||loose.example")
++	l := parse(t, false, "||fine.example^$important\n||big.example^")
++	verdicts(t, own, []*Rules{l}, "ads.example a.ads.example big.example shop1.example loose.example a.loose.example", "fine.example a.fine.example ok.big.example")
++	if a := Decide("nas.home", own, nil); a.Addr != netip.MustParseAddr("10.0.0.5") {
++		t.Errorf("%+v", a)
++	}
++	if a := Decide("app.home", own, nil); a.Addr != netip.MustParseAddr("10.0.0.6") {
++		t.Errorf("%+v", a)
++	}
++	if b := badRules("ads.example\nwhat is this\nexample.com##.x"); len(b) != 2 {
++		t.Errorf("%q", b)
++	}
++}
++
++// The kinds of rules in the Prime Video list, with other names.
++func TestStreamingRules(t *testing.T) {
++	l := parse(t, false, `@@||*.lab.example.com^
++||x.y.lab.example.com^$dnsrewrite=0.0.0.0
++||ps-*.example.com^$dnsrewrite=0.0.0.0
++||*dashs3-a.cdn.example^$dnsrewrite=0.0.0.0
++/^a\\d+avod.*\\.cdn\\.example$/$dnsrewrite=0.0.0.0
++/^a\d+tv.*\.cdn\.example$/$dnsrewrite=0.0.0.0
++||*.dash.main.example.net^$dnsrewrite=0.0.0.0
++||images.example.com/images/S/targets^$dnsrewrite=0.0.0.0
++||nit*.api.example.com^
++`)
++	verdicts(t, nil, []*Rules{l}, `x.y.lab.example.com ps-eu.example.com a7dashs3-a.cdn.example a12avodx.cdn.example a3tv-1.cdn.example a.dash.main.example.net nit7.api.example.com`,
++		`other.lab.example.com example.com images.example.com aavod.cdn.example dash.main.example.net api.example.com`)
++	if l.Count != 8 || l.Skipped != 1 {
++		t.Errorf("%d rules, %d skipped", l.Count, l.Skipped)
++	}
++}
++
++func query(name string, typ uint16) []byte {
++	m := []byte{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}
++	m = append(m, pack(name)...)
++	return binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(m, typ), 1)
++}
++
++func pack(name string) (b []byte) {
++	for _, l := range strings.Split(name, ".") {
++		b = append(append(b, byte(len(l))), l...)
++	}
++	return append(b, 0)
++}
++
++// upstream answers every A question with 192.0.2.1; cname.* passes through ads.example.
++func upstream(t *testing.T) string {
++	u, err := net.ListenPacket("udp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	l, err := net.Listen("tcp", u.LocalAddr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { u.Close(); l.Close() })
++	do := func(m []byte) []byte {
++		q, err := readQuestion(m)
++		if err != nil {
++			return m
++		}
++		r := append([]byte(nil), m...)
++		r[2] |= 0x80
++		if strings.HasPrefix(q.name, "cname.") {
++			n := pack("tracker.ads.example")
++			r[7]++
++			r = append(r, 0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 9, 0, byte(len(n)))
++			r = append(r, n...)
++		}
++		r[7]++
++		return append(r, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 9, 0, 4, 192, 0, 2, 1)
++	}
++	go func() {
++		b := make([]byte, 4096)
++		for {
++			n, a, err := u.ReadFrom(b)
++			if err != nil {
++				return
++			}
++			u.WriteTo(do(b[:n]), a)
++		}
++	}()
++	go func() {
++		for {
++			c, err := l.Accept()
++			if err != nil {
++				return
++			}
++			go func() { m, _ := readTCP(c); writeTCP(c, do(m)); c.Close() }()
++		}
++	}()
++	return u.LocalAddr().String()
++}
++
++var two = []Net{{"br0", "br-lan", "Default", 1, "192.168.1.1/24"}, {"br20", "br-uow20", "Kids", 20, "192.168.20.1/24"}, {"br30", "br-uow30", "No address", 30, ""}}
++
++func server(t *testing.T, c Config) (*Server, *[]string) {
++	d := t.TempDir()
++	if err := c.save(filepath.Join(d, "adblock.json")); err != nil {
++		t.Fatal(err)
++	}
++	s := New(filepath.Join(d, "adblock.json"), filepath.Join(d, "lists"))
++	s.Host, s.Upstream = "127.0.0.1", upstream(t)
++	var mu sync.Mutex
++	scripts := &[]string{}
++	s.Run = func(x string) error { mu.Lock(); *scripts = append(*scripts, x); mu.Unlock(); return nil }
++	s.Nets = func() ([]Net, error) { return slices.Clone(two), nil }
++	t.Cleanup(func() {
++		for _, p := range s.ports {
++			p.close()
++		}
++	})
++	return s, scripts
++}
++
++func dig(t *testing.T, network string, p int, name string, typ uint16) string {
++	t.Helper()
++	r, err := ask(network, fmt.Sprint("127.0.0.1:", p), query(name, typ))
++	if err != nil {
++		t.Fatal(name, err)
++	}
++	if r[0] != 0x12 || r[1] != 0x34 || r[2]&0x80 == 0 {
++		t.Fatalf("%s: % x", name, r[:12])
++	}
++	switch n := r[7]; {
++	case r[3]&15 != 0:
++		return fmt.Sprint("rcode ", r[3]&15)
++	case n == 0:
++		return "nothing"
++	case typ == typeAAAA:
++		a, _ := netip.AddrFromSlice(r[len(r)-16:])
++		return a.String()
++	default:
++		a, _ := netip.AddrFromSlice(r[len(r)-4:])
++		return a.String()
++	}
++}
++
++func TestServer(t *testing.T) {
++	s, scripts := server(t, Config{Nets: []string{"br0"}, Others: true, Lists: []List{{ID: "a", Name: "A", On: true}, {ID: "b", Name: "B", On: true, Nets: []string{"br20"}}}, Rules: "10.0.0.5 nas.home"})
++	s.put("a", parse(t, false, "||ads.example^"))
++	s.put("b", parse(t, false, "||kids.example^"))
++	s.networks()
++	s.settle()
++	fw := (*scripts)[len(*scripts)-1]
++	if !strings.Contains(fw, `"br-lan" timeout 25s : 5300`) || strings.Contains(fw, "uow20") || !strings.Contains(fw, "ip daddr != { 10.0.0.0/8") {
++		t.Error(fw)
++	}
++	if err := s.do(order{Do: "net", ID: "br20", On: true}); err != nil {
++		t.Fatal(err)
++	}
++	if fw = (*scripts)[len(*scripts)-1]; !strings.Contains(fw, `"br-uow20" timeout 25s : 5301`) {
++		t.Error(fw)
++	}
++	for _, x := range []struct {
++		port int
++		name string
++		typ  uint16
++		want string
++	}{{5300, "ads.example", 1, "0.0.0.0"}, {5300, "x.ads.example", 28, "::"}, {5300, "x.ADS.example", 1, "0.0.0.0"}, {5300, "ads.example", 65, "nothing"}, {5300, "fine.example", 1, "192.0.2.1"},
++		{5300, "cname.example", 1, "0.0.0.0"}, {5300, "kids.example", 1, "192.0.2.1"}, {5301, "kids.example", 1, "0.0.0.0"}, {5300, "nas.home", 1, "10.0.0.5"}, {5300, "nas.home", 28, "nothing"},
++		{5300, "use-application-dns.net", 1, "rcode 3"}} {
++		for _, n := range []string{"udp", "tcp"} {
++			if got := dig(t, n, x.port, x.name, x.typ); got != x.want {
++				t.Errorf("%s %s type %d on %d: %s, not %s", n, x.name, x.typ, x.port, got, x.want)
++			}
++		}
++	}
++	v := s.view()
++	if v.All == 0 || v.Blocked == 0 || v.Blocked >= v.All || v.Top[0].Name == "" || len(v.Last) == 0 || len(v.Networks) != 2 {
++		t.Errorf("%+v", v)
++	}
++	// Allow on the page works at once, and goes before the lists
++	if err := s.do(order{Do: "rule", Name: "ads.example", On: false}); err != nil {
++		t.Fatal(err)
++	}
++	if got := dig(t, "udp", 5300, "x.ads.example", 1); got != "192.0.2.1" {
++		t.Error(got)
++	}
++	s.do(order{Do: "rule", Name: "ads.example", On: true})
++	if c, _ := load(s.File); c.Rules != "10.0.0.5 nas.home\n||ads.example^" {
++		t.Errorf("%q", c.Rules)
++	}
++	// a pause, a device that is left alone, a network off
++	s.do(order{Do: "skip", MAC: "AA-BB-CC-00-11-22", On: true})
++	if fw = (*scripts)[len(*scripts)-1]; !strings.Contains(fw, "ether saddr { aa:bb:cc:00:11:22 } return") {
++		t.Error(fw)
++	}
++	s.do(order{Do: "pause", Pause: 30})
++	if fw = (*scripts)[len(*scripts)-1]; strings.Contains(fw, "chain") || s.view().Pause < 1700 {
++		t.Error(fw)
++	}
++	s.do(order{Do: "pause"})
++	s.do(order{Do: "net", ID: "br0"})
++	if fw = (*scripts)[len(*scripts)-1]; strings.Contains(fw, "br-lan") || !strings.Contains(fw, "br-uow20") {
++		t.Error(fw)
++	}
++	for _, o := range []order{{Do: "net", ID: "br9", On: true}, {Do: "skip", MAC: "x; flush ruleset"}, {Do: "rule", Name: "a b"}, {Do: "x"}, {Do: "add", URL: "file:///etc/shadow"}, {Do: "add", URL: "https://github.com/a/b"}} {
++		if err := s.do(o); err == nil {
++			t.Errorf("%+v is taken", o)
++		}
++	}
++}
++
++func TestNoUpstream(t *testing.T) {
++	s, _ := server(t, Config{Nets: []string{"br0"}})
++	s.Upstream = "127.0.0.1:9"
++	s.networks()
++	s.settle()
++	if got := dig(t, "udp", 5300, "fine.example", 1); got != "rcode 2" {
++		t.Error(got)
++	}
++}
++
++func TestBadMessages(t *testing.T) {
++	good := query("a.example", 1)
++	for i := range good {
++		readQuestion(good[:i])
++		aliases(good[:i])
++	}
++	for _, b := range [][]byte{nil, {1}, append(good[:12:12], 0xc0, 12), append(good[:12:12], 0xc0, 0xff, 0, 1, 0, 1), make([]byte, 12)} {
++		if _, err := readQuestion(b); err == nil {
++			t.Errorf("% x is a question", b)
++		}
++		aliases(b)
++	}
++}
++
++func FuzzMessages(f *testing.F) {
++	f.Add(query("a.example", 1))
++	f.Fuzz(func(t *testing.T, b []byte) {
++		aliases(b)
++		if q, err := readQuestion(b); err == nil {
++			blocked(b, q, netip.Addr{})
++		}
++	})
++}
++
++func TestUpdates(t *testing.T) {
++	list, tag, asked := "||one.example^\n", `"1"`, 0
++	files := []string{"List v3.6"}
++	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		switch r.URL.Path {
++		case "/list":
++			asked++
++			w.Header().Set("ETag", tag)
++			if r.Header.Get("If-None-Match") == tag {
++				w.WriteHeader(304)
++				return
++			}
++			fmt.Fprint(w, list)
++		case "/page":
++			fmt.Fprint(w, "<!DOCTYPE html><html>")
++		case "/repos/o/p/contents":
++			var out []map[string]string
++			for _, n := range files {
++				out = append(out, map[string]string{"name": n, "type": "file"})
++			}
++			json.NewEncoder(w).Encode(out)
++		default:
++			w.WriteHeader(404)
++		}
++	}))
++	defer web.Close()
++	was := gitHubAPI
++	gitHubAPI = web.URL
++	defer func() { gitHubAPI = was }()
++	s, _ := server(t, Config{Nets: []string{"br0"}, Lists: []List{{ID: "l", Name: "L", URL: web.URL + "/list", On: true}, {ID: "off", URL: web.URL + "/off"}}})
++	next := func(at time.Time) string {
++		x, ok := s.due(at)
++		if !ok {
++			return "nothing"
++		}
++		s.refresh(context.Background(), x)
++		return s.states[x.ID].Error
++	}
++	now := time.Now()
++	if e := next(now); e != "" || s.states["l"].Count != 1 {
++		t.Fatal(e, s.states)
++	}
++	if e := next(now.Add(time.Hour)); e != "nothing" {
++		t.Error(e)
++	}
++	verdicts(t, nil, []*Rules{s.rules["l"]}, "one.example", "two.example")
++	list, tag = "||two.example^\n", `"2"`
++	if e := next(now.Add(25 * time.Hour)); e != "" {
++		t.Error(e)
++	}
++	verdicts(t, nil, []*Rules{s.rules["l"]}, "two.example", "one.example")
++	if s.do(order{Do: "update"}); next(now) != "" || asked != 3 {
++		t.Error("asked", asked)
++	}
++	// after a restart the lists are there before anything is fetched
++	z := New(s.File, s.Lists)
++	z.restore()
++	verdicts(t, nil, []*Rules{z.rules["l"]}, "two.example", "one.example")
++	if _, ok := z.due(now); ok {
++		t.Error("fetched again after a restart")
++	}
++	// a fault keeps the former list, and is tried again soon
++	s.do(order{Do: "edit", ID: "l", Name: "L", URL: web.URL + "/page"})
++	if e := next(now); !strings.Contains(e, "web page") || s.rules["l"] == nil {
++		t.Error(e)
++	}
++	s.do(order{Do: "edit", ID: "l", Name: "L", URL: web.URL + "/gone"})
++	if e := next(now); !strings.Contains(e, "404") {
++		t.Error(e)
++	}
++	if _, ok := s.due(now.Add(16 * time.Minute)); !ok {
++		t.Error("not tried again")
++	}
++	s.do(order{Do: "remove", ID: "l"})
++	if _, err := os.Stat(s.listFile("l")); err == nil || s.rules["l"] != nil {
++		t.Error("still there")
++	}
++	// a list with its version in its name
++	at := "https://raw.githubusercontent.com/o/p/main/List%20v3.6"
++	if n := newer(context.Background(), at); n != "" {
++		t.Error(n)
++	}
++	files = []string{"README.md", "List v3.5", "List v3.10", "List v3.6", "Other v9.0", "List v3.7"}
++	if n := newer(context.Background(), at); n != "https://raw.githubusercontent.com/o/p/main/List%20v3.10" {
++		t.Error(n)
++	}
++}
++
++func TestAddress(t *testing.T) {
++	for in, want := range map[string]string{
++		" https://example.com/a.txt ":                  "https://example.com/a.txt",
++		"https://github.com/o/p/blob/main/List%20v1.6": "https://raw.githubusercontent.com/o/p/main/List%20v1.6",
++	} {
++		if got, err := address(in); err != nil || got != want {
++			t.Error(in, got, err)
++		}
++	}
++}
++
++func BenchmarkDecide(b *testing.B) {
++	var t strings.Builder
++	for i := range 200000 {
++		fmt.Fprintf(&t, "||ads%d.example%d.com^\n", i, i%977)
++	}
++	for i := range 300 {
++		fmt.Fprintf(&t, "||x%d*.cdn.example^\n", i)
++	}
++	l, _ := Parse(strings.NewReader(t.String()), false)
++	b.ResetTimer()
++	for b.Loop() {
++		Decide("www.some.shop.example.com", nil, []*Rules{l})
++	}
++}
+diff --git a/internal/adblock/config.go b/internal/adblock/config.go
+new file mode 100644
+index 0000000..bf84221
+--- /dev/null
++++ b/internal/adblock/config.go
+@@ -0,0 +1,133 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package adblock
++
++import (
++	"encoding/json"
++	"errors"
++	"net/url"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"time"
++)
++
++// List is a list of rules that comes from the internet.
++type List struct {
++	ID   string   `json:"id"`
++	Name string   `json:"name"`
++	URL  string   `json:"url"`
++	On   bool     `json:"on"`
++	Nets []string `json:"nets,omitempty"` // only for these networks; none = for all
++}
++
++// Config is what somebody chose on the page.
++type Config struct {
++	Nets   []string `json:"nets"`   // the networks with ad blocking, by UniFi's name for them (br0, br20)
++	Others bool     `json:"others"` // also for devices that ask another DNS server on the internet
++	Lists  []List   `json:"lists"`
++	Rules  string   `json:"rules"` // own rules, one a line
++	Skip   []string `json:"skip"`  // MAC addresses of devices that are left alone
++}
++
++// first is how it starts: nothing is blocked until a network is turned on.
++func first() Config {
++	return Config{Others: true, Lists: []List{
++		{ID: "adguard", Name: "AdGuard DNS filter", URL: "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt", On: true},
++		{ID: "prime", Name: "Prime Video filtering", URL: "https://raw.githubusercontent.com/ajstrick81/Prime-Video-Filtering/main/Prime%20Video%20v3.6", On: true},
++	}}
++}
++
++func load(file string) (Config, error) {
++	c := first()
++	b, err := os.ReadFile(file)
++	if errors.Is(err, os.ErrNotExist) {
++		return c, nil
++	}
++	if err == nil {
++		c = Config{}
++		err = json.Unmarshal(b, &c)
++	}
++	if err != nil {
++		return first(), err
++	}
++	return c, nil
++}
++
++func write(file string, b []byte) error {
++	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
++		return err
++	}
++	f, err := os.CreateTemp(filepath.Dir(file), ".new-*")
++	if err != nil {
++		return err
++	}
++	defer os.Remove(f.Name())
++	_, err = f.Write(b)
++	if err == nil {
++		err = f.Sync()
++	}
++	if e := f.Close(); err == nil {
++		err = e
++	}
++	if err == nil {
++		err = os.Rename(f.Name(), file)
++	}
++	return err
++}
++
++func (c Config) save(file string) error {
++	b, _ := json.MarshalIndent(c, "", " ")
++	return write(file, b)
++}
++
++func (c Config) clone() Config {
++	b, _ := json.Marshal(c)
++	c = Config{}
++	json.Unmarshal(b, &c)
++	return c
++}
++
++func (c *Config) list(id string) *List {
++	if i := slices.IndexFunc(c.Lists, func(l List) bool { return l.ID == id }); i >= 0 {
++		return &c.Lists[i]
++	}
++	return nil
++}
++
++// Refused is an error that somebody can read on the page.
++type Refused string
++
++func (r Refused) Error() string { return string(r) }
++
++// address looks at what was typed as the address of a list.
++func address(s string) (string, error) {
++	s = strings.TrimSpace(s)
++	u, err := url.Parse(s)
++	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || len(s) > 2000 {
++		return "", Refused("That is not an address of a list. It begins with https://")
++	}
++	if u.User != nil {
++		return "", Refused("An address with a password in it is not possible.")
++	}
++	// the page that shows a file on GitHub, in the place of the file itself
++	if p := strings.SplitN(strings.TrimPrefix(u.EscapedPath(), "/"), "/", 4); u.Host == "github.com" {
++		if len(p) < 4 || p[2] != "blob" && p[2] != "raw" {
++			return "", Refused("That is the page of a project on GitHub. Open the file with the list in it there, and copy the address of that page.")
++		}
++		return "https://raw.githubusercontent.com/" + p[0] + "/" + p[1] + "/" + p[3], nil
++	}
++	return u.String(), nil
++}
++
++// state of a list, for the page
++type state struct {
++	Count   int       `json:"count"`
++	Skipped int       `json:"skipped"`
++	Checked time.Time `json:"checked,omitzero"`
++	Changed time.Time `json:"changed,omitzero"`
++	Error   string    `json:"error,omitempty"`
++	Tag     string    `json:"tag,omitempty"`  // the server's mark of this version (ETag)
++	From    string    `json:"from,omitempty"` // the address that it came from
++}
+diff --git a/internal/adblock/dns.go b/internal/adblock/dns.go
+new file mode 100644
+index 0000000..7c87d1e
+--- /dev/null
++++ b/internal/adblock/dns.go
+@@ -0,0 +1,181 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package adblock
++
++import (
++	"encoding/binary"
++	"errors"
++	"io"
++	"net"
++	"net/netip"
++	"strings"
++	"time"
++)
++
++// The little of the DNS protocol that is needed: the question, the names that
++// an answer passes through (CNAME), and an answer of our own.
++
++const (
++	typeA     = 1
++	typeCNAME = 5
++	typeAAAA  = 28
++	blockTTL  = 10 // seconds: after "Allow" a device asks again soon
++
++	rcodeFail     = 2
++	rcodeNotExist = 3
++)
++
++var errMessage = errors.New("not a DNS message")
++
++// readName reads the name at off, and gives the place after it.
++func readName(m []byte, off int) (string, int, error) {
++	var b strings.Builder
++	end, jumps := -1, 0
++	for {
++		if off >= len(m) {
++			return "", 0, errMessage
++		}
++		n := int(m[off])
++		switch {
++		case n == 0:
++			if end < 0 {
++				end = off + 1
++			}
++			return strings.ToLower(b.String()), end, nil
++		case n&0xc0 == 0xc0:
++			if off+1 >= len(m) || jumps > 20 {
++				return "", 0, errMessage
++			}
++			if end < 0 {
++				end = off + 2
++			}
++			off = (n&0x3f)<<8 | int(m[off+1])
++			jumps++
++		case n&0xc0 != 0 || off+1+n > len(m) || b.Len() > 255:
++			return "", 0, errMessage
++		default:
++			if b.Len() > 0 {
++				b.WriteByte('.')
++			}
++			b.Write(m[off+1 : off+1+n])
++			off += 1 + n
++		}
++	}
++}
++
++type question struct {
++	name string
++	typ  uint16
++	end  int // where the question ends
++}
++
++func readQuestion(m []byte) (q question, err error) {
++	if len(m) < 12 || m[2]&0x80 != 0 || m[2]>>3&15 != 0 || binary.BigEndian.Uint16(m[4:]) != 1 {
++		return q, errMessage
++	}
++	if q.name, q.end, err = readName(m, 12); err != nil {
++		return q, err
++	}
++	if q.end+4 > len(m) {
++		return q, errMessage
++	}
++	q.typ = binary.BigEndian.Uint16(m[q.end:])
++	q.end += 4
++	return q, nil
++}
++
++// aliases: the names that an answer passes through.
++func aliases(m []byte) (out []string) {
++	if len(m) < 12 {
++		return nil
++	}
++	n := int(binary.BigEndian.Uint16(m[6:]))
++	_, off, err := readName(m, 12)
++	off += 4
++	for ; err == nil && n > 0; n-- {
++		if _, off, err = readName(m, off); err != nil || off+10 > len(m) {
++			return out
++		}
++		typ, size := binary.BigEndian.Uint16(m[off:]), int(binary.BigEndian.Uint16(m[off+8:]))
++		off += 10
++		if off+size > len(m) {
++			return out
++		}
++		if typ == typeCNAME {
++			if s, _, err := readName(m, off); err == nil {
++				out = append(out, s)
++			}
++		}
++		off += size
++	}
++	return out
++}
++
++// reply makes an answer without asking anybody: this address, or none.
++func reply(ask []byte, q question, code byte, a netip.Addr) []byte {
++	r := append([]byte(nil), ask[:q.end]...)
++	r[2] = ask[2]&0x79 | 0x80 // an answer; the question's opcode and "recursion wanted"
++	r[3] = 0x80 | code
++	clear(r[6:12])
++	if a.IsValid() && (a.Is4() && q.typ == typeA || a.Is6() && q.typ == typeAAAA) {
++		r[7] = 1
++		r = append(r, 0xc0, 12, 0, byte(q.typ), 0, 1, 0, 0, 0, blockTTL, 0, byte(a.BitLen()/8))
++		r = append(r, a.AsSlice()...)
++	}
++	return r
++}
++
++// blocked is the answer for a blocked name: the address that leads nowhere.
++func blocked(ask []byte, q question, own netip.Addr) []byte {
++	a := own
++	if !a.IsValid() {
++		if a = netip.IPv4Unspecified(); q.typ == typeAAAA {
++			a = netip.IPv6Unspecified()
++		}
++	}
++	return reply(ask, q, 0, a)
++}
++
++// ask passes a question on, the way that it came.
++func ask(network, server string, m []byte) ([]byte, error) {
++	c, err := net.DialTimeout(network, server, 3*time.Second)
++	if err != nil {
++		return nil, err
++	}
++	defer c.Close()
++	c.SetDeadline(time.Now().Add(8 * time.Second))
++	if network == "tcp" {
++		if err := writeTCP(c, m); err != nil {
++			return nil, err
++		}
++		return readTCP(c)
++	}
++	if _, err := c.Write(m); err != nil {
++		return nil, err
++	}
++	b := make([]byte, 4096)
++	for {
++		n, err := c.Read(b)
++		if err != nil {
++			return nil, err
++		}
++		if n >= 12 && b[0] == m[0] && b[1] == m[1] {
++			return b[:n], nil
++		}
++	}
++}
++
++func readTCP(c net.Conn) ([]byte, error) {
++	var l [2]byte
++	if _, err := io.ReadFull(c, l[:]); err != nil {
++		return nil, err
++	}
++	b := make([]byte, binary.BigEndian.Uint16(l[:]))
++	_, err := io.ReadFull(c, b)
++	return b, err
++}
++
++func writeTCP(c net.Conn, m []byte) error {
++	_, err := c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(m))), m...))
++	return err
++}
+diff --git a/internal/adblock/lists.go b/internal/adblock/lists.go
+new file mode 100644
+index 0000000..3201323
+--- /dev/null
++++ b/internal/adblock/lists.go
+@@ -0,0 +1,185 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package adblock
++
++import (
++	"bytes"
++	"compress/gzip"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"net/url"
++	"os"
++	"path/filepath"
++	"regexp"
++	"strconv"
++	"strings"
++	"syscall"
++	"time"
++)
++
++const (
++	maxList    = 40 << 20 // a list, unpacked
++	freshFor   = 24 * time.Hour
++	againAfter = 15 * time.Minute // after a failure
++	spare      = 8 << 20          // what stays free on the router's own storage
++)
++
++var (
++	versioned = regexp.MustCompile(`(?i)\bv?\d+(?:\.\d+)+`)
++	gitHubAPI = "https://api.github.com" // the tests have their own
++	gitHubRaw = "raw.githubusercontent.com"
++)
++
++func fetch(ctx context.Context, address, tag string) (body []byte, newTag string, err error) {
++	r, err := http.NewRequestWithContext(ctx, "GET", address, nil)
++	if err != nil {
++		return nil, "", err
++	}
++	r.Header.Set("User-Agent", "adblock-list-update")
++	if tag != "" {
++		r.Header.Set("If-None-Match", tag)
++	}
++	c := http.Client{Timeout: 3 * time.Minute}
++	a, err := c.Do(r)
++	if err != nil {
++		var u *url.Error
++		if errors.As(err, &u) {
++			err = u.Err
++		}
++		return nil, "", err
++	}
++	defer a.Body.Close()
++	switch {
++	case a.StatusCode == http.StatusNotModified:
++		return nil, tag, nil
++	case a.StatusCode != http.StatusOK:
++		return nil, "", fmt.Errorf("the server says %s", a.Status)
++	}
++	b, err := io.ReadAll(io.LimitReader(a.Body, maxList+1))
++	if err == nil && len(b) > maxList {
++		err = errors.New("the list is larger than 40 MB")
++	}
++	return b, a.Header.Get("ETag"), err
++}
++
++// look: is this a list, and not a web page?
++func look(b []byte) (*Rules, error) {
++	head := bytes.ToLower(bytes.TrimSpace(b[:min(len(b), 512)]))
++	if bytes.HasPrefix(head, []byte("<!doctype")) || bytes.HasPrefix(head, []byte("<html")) || bytes.IndexByte(b, 0) >= 0 {
++		return nil, errors.New("that is a web page or a program, not a list")
++	}
++	l, err := Parse(bytes.NewReader(b), false)
++	if err != nil {
++		return nil, errors.New("that is not a list")
++	}
++	if l.Count == 0 {
++		return nil, errors.New("there is no rule in it that a router can use")
++	}
++	return l, nil
++}
++
++// newer looks for a list that has its version in its name ("... v3.6"): the
++// next version has another name then. It asks GitHub for the names beside it.
++func newer(ctx context.Context, address string) string {
++	u, err := url.Parse(address)
++	if err != nil || u.Host != gitHubRaw {
++		return ""
++	}
++	p := strings.Split(strings.TrimPrefix(u.Path, "/"), "/") // owner, project, branch, folders, name
++	if len(p) < 4 {
++		return ""
++	}
++	name := p[len(p)-1]
++	at := versioned.FindStringIndex(name)
++	if at == nil {
++		return ""
++	}
++	ask := gitHubAPI + "/repos/" + url.PathEscape(p[0]) + "/" + url.PathEscape(p[1]) + "/contents"
++	for _, x := range p[3 : len(p)-1] {
++		ask += "/" + url.PathEscape(x)
++	}
++	b, _, err := fetch(ctx, ask+"?ref="+url.QueryEscape(p[2]), "")
++	if err != nil {
++		return ""
++	}
++	var files []struct{ Name, Type string }
++	if json.Unmarshal(b, &files) != nil {
++		return ""
++	}
++	best := name[at[0]:at[1]]
++	found := ""
++	for _, f := range files {
++		i := versioned.FindStringIndex(f.Name)
++		if f.Type != "file" || i == nil || f.Name[:i[0]] != name[:at[0]] || f.Name[i[1]:] != name[at[1]:] {
++			continue
++		}
++		if v := f.Name[i[0]:i[1]]; later(v, best) {
++			best, found = v, f.Name
++		}
++	}
++	if found == "" {
++		return ""
++	}
++	p[len(p)-1] = found
++	n := url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/" + strings.Join(p, "/")}
++	return n.String()
++}
++
++func later(a, b string) bool {
++	x, y := strings.Split(strings.TrimLeft(a, "vV"), "."), strings.Split(strings.TrimLeft(b, "vV"), ".")
++	for i := range max(len(x), len(y)) {
++		var m, n int
++		if i < len(x) {
++			m, _ = strconv.Atoi(x[i])
++		}
++		if i < len(y) {
++			n, _ = strconv.Atoi(y[i])
++		}
++		if m != n {
++			return m > n
++		}
++	}
++	return false
++}
++
++func (s *Server) listFile(id string) string { return filepath.Join(s.Lists, id+".gz") }
++
++func room(dir string) int64 {
++	var st syscall.Statfs_t
++	if syscall.Statfs(dir, &st) != nil {
++		return 0
++	}
++	return int64(st.Bavail) * int64(st.Bsize)
++}
++
++// keep writes a list to the router's storage, so that it is there at once
++// after a restart. When there is no room, the list is fetched again then.
++func (s *Server) keep(id string, b []byte) error {
++	var z bytes.Buffer
++	w, _ := gzip.NewWriterLevel(&z, gzip.BestSpeed)
++	w.Write(b)
++	w.Close()
++	os.MkdirAll(s.Lists, 0o755)
++	if room(s.Lists) < int64(z.Len())+spare {
++		os.Remove(s.listFile(id))
++		return errors.New("no room to keep it")
++	}
++	return write(s.listFile(id), z.Bytes())
++}
++
++func (s *Server) kept(id string) ([]byte, error) {
++	f, err := os.Open(s.listFile(id))
++	if err != nil {
++		return nil, err
++	}
++	defer f.Close()
++	z, err := gzip.NewReader(f)
++	if err != nil {
++		return nil, err
++	}
++	return io.ReadAll(io.LimitReader(z, maxList))
++}
+diff --git a/internal/adblock/page.go b/internal/adblock/page.go
+new file mode 100644
+index 0000000..34e74c3
+--- /dev/null
++++ b/internal/adblock/page.go
+@@ -0,0 +1,317 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package adblock
++
++import (
++	"crypto/rand"
++	"encoding/hex"
++	"encoding/json"
++	"errors"
++	"io"
++	"log"
++	"net/http"
++	"net/url"
++	"os"
++	"path"
++	"slices"
++	"sort"
++	"strings"
++	"time"
++)
++
++type listView struct {
++	List
++	state
++	Busy bool `json:"busy"`
++}
++
++type top struct {
++	Name  string `json:"name"`
++	Count int    `json:"count"`
++}
++
++type view struct {
++	Networks  []Net      `json:"networks"`
++	Nets      []string   `json:"nets"`
++	Others    bool       `json:"others"`
++	Lists     []listView `json:"lists"`
++	Rules     string     `json:"rules"`
++	RuleCount int        `json:"rule_count"`
++	BadRules  []string   `json:"bad_rules"`
++	Skip      []string   `json:"skip"`
++	Pause     int        `json:"pause"` // seconds to go
++	Fault     string     `json:"fault,omitempty"`
++	All       int64      `json:"all"` // in the last 24 hours
++	Blocked   int64      `json:"blocked"`
++	Top       []top      `json:"top"`
++	Last      []seen     `json:"last"`
++}
++
++func (s *Server) view() view {
++	s.mu.RLock()
++	v := view{Networks: s.nets, Nets: s.c.Nets, Others: s.c.Others, Rules: s.c.Rules, RuleCount: s.own.Count, Skip: s.c.Skip, Fault: s.fault,
++		Pause: max(0, int(time.Until(s.pause).Seconds()))}
++	for _, x := range s.c.Lists {
++		v.Lists = append(v.Lists, listView{x, s.states[x.ID], s.busy == x.ID || s.redo[x.ID]})
++	}
++	v.BadRules = s.bad
++	s.mu.RUnlock()
++	// empty lists, and not null, for the page
++	v.Networks, v.Nets, v.Lists = append([]Net{}, v.Networks...), append([]string{}, v.Nets...), append([]listView{}, v.Lists...)
++	v.BadRules, v.Skip, v.Top, v.Last = append([]string{}, v.BadRules...), append([]string{}, v.Skip...), []top{}, []seen{}
++	s.logMu.Lock()
++	defer s.logMu.Unlock()
++	now := time.Now().Unix() / 3600
++	for _, h := range s.hours {
++		if now-h.hour < 24 {
++			v.All, v.Blocked = v.All+h.all, v.Blocked+h.blocked
++		}
++	}
++	for n, c := range s.names {
++		v.Top = append(v.Top, top{n, c})
++	}
++	sort.Slice(v.Top, func(i, j int) bool {
++		return v.Top[i].Count > v.Top[j].Count || v.Top[i].Count == v.Top[j].Count && v.Top[i].Name < v.Top[j].Name
++	})
++	v.Top = v.Top[:min(len(v.Top), 10)]
++	for i := 1; i <= len(s.last); i++ { // the newest first
++		v.Last = append(v.Last, s.last[(s.at-i+remember)%remember%len(s.last)])
++	}
++	return v
++}
++
++// badRules are the own rules that do nothing, so that a typing error shows.
++func badRules(text string) (out []string) {
++	for _, l := range strings.Split(text, "\n") {
++		if r, _ := Parse(strings.NewReader(l), true); r != nil && r.Skipped > 0 && len(out) < 10 {
++			out = append(out, strings.TrimSpace(l))
++		}
++	}
++	return out
++}
++
++// order is what the page sends: what to do, and with what.
++type order struct {
++	Do     string   `json:"do"`
++	ID     string   `json:"id"`
++	On     bool     `json:"on"`
++	Name   string   `json:"name"`
++	URL    string   `json:"url"`
++	Nets   []string `json:"nets"`
++	Rules  string   `json:"rules"`
++	Rule   string   `json:"rule"`
++	MAC    string   `json:"mac"`
++	Pause  int      `json:"minutes"`
++	Others *bool    `json:"others"`
++}
++
++func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++	send := func(code int, v any) {
++		w.Header().Set("Content-Type", "application/json")
++		w.WriteHeader(code)
++		json.NewEncoder(w).Encode(v)
++	}
++	if r.Method != http.MethodPost {
++		send(200, s.view())
++		return
++	}
++	var o order
++	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&o); err != nil {
++		send(422, map[string]string{"error": "These settings are not understood."})
++		return
++	}
++	if o.Do == "look" {
++		send(200, s.lookup(o))
++		return
++	}
++	var no Refused
++	if err := s.do(o); errors.As(err, &no) {
++		send(422, map[string]string{"error": string(no)})
++	} else if err != nil {
++		log.Printf("ADBLOCK: %v", err)
++		send(500, map[string]string{"error": "This could not be saved: " + err.Error()})
++	} else {
++		send(200, s.view())
++	}
++}
++
++func (s *Server) lookup(o order) map[string]string {
++	n := strings.TrimSpace(o.Name)
++	if u, err := url.Parse(n); err == nil && u.Host != "" {
++		n = u.Hostname()
++	}
++	n, ok := clean(n)
++	if !ok {
++		return map[string]string{"text": "That is not a name of a site or a server."}
++	}
++	a, list := s.decide(o.ID, n)
++	switch {
++	case a.Verdict == Block && a.Addr.IsValid():
++		return map[string]string{"verdict": "blocked", "text": n + " gets the address " + a.Addr.String() + " from your own rules."}
++	case a.Verdict == Block:
++		return map[string]string{"verdict": "blocked", "text": n + " is blocked. By: " + list + ", rule " + a.Rule}
++	case a.Verdict == Allow:
++		return map[string]string{"verdict": "allowed", "text": n + " is allowed. By: " + list + ", rule " + a.Rule}
++	}
++	return map[string]string{"verdict": "none", "text": n + " is not in a list, so it works."}
++}
++
++func (s *Server) do(o order) error {
++	s.mu.Lock()
++	c := s.c.clone()
++	pause, redo, gone := s.pause, []string{}, ""
++	set := func(l []string, x string, on bool) []string {
++		l = slices.DeleteFunc(l, func(y string) bool { return y == x })
++		if on {
++			l = append(l, x)
++		}
++		return l
++	}
++	known := func(id string) bool { return slices.ContainsFunc(s.nets, func(n Net) bool { return n.ID == id }) }
++	err := func() error {
++		switch o.Do {
++		case "net":
++			if o.On && !known(o.ID) {
++				return Refused("That network is not there any more.")
++			}
++			c.Nets = set(c.Nets, o.ID, o.On)
++			if len(c.Nets) > maxNets {
++				return Refused("There are too many networks.")
++			}
++		case "others":
++			c.Others = o.On
++		case "pause":
++			pause = time.Time{}
++			if o.Pause > 0 {
++				pause = time.Now().Add(time.Duration(min(o.Pause, 24*60)) * time.Minute)
++			}
++		case "skip":
++			m := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(o.MAC), "-", ":"))
++			if !goodMAC.MatchString(m) {
++				return Refused("That is not a MAC address. It looks like 12:34:56:ab:cd:ef.")
++			}
++			c.Skip = set(c.Skip, m, o.On)
++		case "rules":
++			if len(o.Rules) > 200<<10 {
++				return Refused("These are too many rules for this box. Put them in a list on the internet, and add its address.")
++			}
++			c.Rules = strings.TrimSpace(strings.ReplaceAll(o.Rules, "\r", ""))
++		case "rule": // the buttons Block and Allow
++			n, ok := clean(strings.TrimPrefix(o.Name, "*."))
++			if !ok {
++				return Refused("That is not a name of a site or a server. It looks like ads.example.com.")
++			}
++			rule, against := "||"+n+"^", "@@||"+n+"^"
++			if !o.On {
++				rule, against = against, rule
++			}
++			var l []string
++			for _, x := range strings.Split(c.Rules, "\n") {
++				if x = strings.TrimSpace(x); x != "" && x != rule && x != against {
++					l = append(l, x)
++				}
++			}
++			c.Rules = strings.Join(append(l, rule), "\n")
++		case "add", "edit":
++			a, err := address(o.URL)
++			if err != nil {
++				return err
++			}
++			for _, x := range c.Lists {
++				if x.URL == a && x.ID != o.ID {
++					return Refused("That list is already there: " + x.Name + ".")
++				}
++			}
++			name := strings.TrimSpace(o.Name)
++			if name == "" {
++				u, _ := url.Parse(a)
++				if name = path.Base(u.Path); name == "/" || name == "." {
++					name = u.Host
++				}
++			}
++			name = strings.Join(strings.Fields(name), " ")
++			if len(name) > 80 {
++				name = strings.ToValidUTF8(name[:80], "")
++			}
++			var nets []string
++			for _, n := range o.Nets {
++				if known(n) {
++					nets = append(nets, n)
++				}
++			}
++			if o.Do == "add" {
++				if len(c.Lists) >= 40 {
++					return Refused("There are 40 lists already. Remove one first.")
++				}
++				var b [6]byte
++				rand.Read(b[:])
++				o.ID = hex.EncodeToString(b[:])
++				c.Lists = append(c.Lists, List{ID: o.ID, On: true})
++			}
++			l := c.list(o.ID)
++			if l == nil {
++				return Refused("That list is not there any more.")
++			}
++			if l.URL != a {
++				redo = append(redo, l.ID)
++			}
++			l.Name, l.URL, l.Nets = name, a, nets
++		case "list":
++			l := c.list(o.ID)
++			if l == nil {
++				return Refused("That list is not there any more.")
++			}
++			if l.On = o.On; l.On {
++				redo = append(redo, l.ID)
++			}
++		case "remove":
++			c.Lists = slices.DeleteFunc(c.Lists, func(l List) bool { return l.ID == o.ID })
++			gone = o.ID
++		case "update":
++			for _, l := range c.Lists {
++				if l.On && (o.ID == "" || o.ID == l.ID) {
++					redo = append(redo, l.ID)
++				}
++			}
++		case "forget":
++			s.mu.Unlock()
++			s.logMu.Lock()
++			s.last, s.at = nil, 0
++			clear(s.names)
++			clear(s.hours[:])
++			s.logMu.Unlock()
++			s.mu.Lock()
++			return nil
++		default:
++			return Refused("These settings are not understood.")
++		}
++		return c.save(s.File)
++	}()
++	if err != nil {
++		s.mu.Unlock()
++		return err
++	}
++	fresh := c.Rules != s.c.Rules
++	s.c, s.pause = c, pause
++	if fresh {
++		s.ownRules()
++	}
++	for _, id := range redo {
++		s.redo[id] = true
++	}
++	for id := range s.rules { // a list that is off takes no memory
++		if l := c.list(id); l == nil || !l.On {
++			delete(s.rules, id)
++		}
++	}
++	if gone != "" && path.Base(gone) == gone {
++		delete(s.states, gone)
++		os.Remove(s.listFile(gone))
++	}
++	s.mu.Unlock()
++	if o.Do != "rules" && o.Do != "rule" {
++		s.settle()
++	}
++	s.poke()
++	return nil
++}
+diff --git a/internal/adblock/rules.go b/internal/adblock/rules.go
+new file mode 100644
+index 0000000..ab1a628
+--- /dev/null
++++ b/internal/adblock/rules.go
+@@ -0,0 +1,371 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Package adblock is the ad blocker of a box that is a gateway: a small DNS
++// server in front of dnsmasq, for the networks that want it. It reads the
++// lists that ad blockers for DNS use: AdGuard's rules, hosts files, and plain
++// lists of names.
++package adblock
++
++import (
++	"bufio"
++	"io"
++	"net/netip"
++	"regexp"
++	"slices"
++	"strings"
++)
++
++// Verdict is what the rules say of a name.
++type Verdict int
++
++const (
++	None Verdict = iota
++	Allow
++	Block
++)
++
++// The kinds of rules for a whole name. Lists have hundreds of thousands of
++// them, so only their hashes are kept: eight bytes a rule.
++const (
++	blockExact = iota // this name
++	blockTree         // this name and all below it
++	blockBelow        // all below it
++	allowExact
++	allowTree
++	allowBelow
++	mustExact // $important: stronger than an exception
++	mustTree
++	mustBelow
++	kinds
++)
++
++const maxPatterns = 3000 // rules with a * or a regular expression are tried one by one
++
++type pattern struct {
++	re   *regexp.Regexp
++	has  string // the name must have this in it: finds out quickly that it is another one
++	kind int    // blockExact, allowExact or mustExact
++	text string
++}
++
++// Rules is a list, ready for use.
++type Rules struct {
++	names    [kinds][]uint64
++	patterns []pattern
++	answers  map[string]netip.Addr // own rules only: a name with an address of its own
++	revoked  []string              // rules that the list itself takes back ($badfilter)
++	Count    int                   // rules in use
++	Skipped  int                   // rules that only a browser can use, or that are not understood
++}
++
++func hash(s string) uint64 { // FNV-1a
++	h := uint64(14695981039346656037)
++	for i := 0; i < len(s); i++ {
++		h = (h ^ uint64(s[i])) * 1099511628211
++	}
++	return h
++}
++
++var (
++	goodName = regexp.MustCompile(`^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*$`)
++	notNames = []string{"localhost", "localhost.localdomain", "local", "broadcasthost", "0.0.0.0", "ip6-localhost", "ip6-loopback",
++		"ip6-localnet", "ip6-mcastprefix", "ip6-allnodes", "ip6-allrouters", "ip6-allhosts"}
++	dnsmasqLine = regexp.MustCompile(`^(?:address|server|local)=/([^/]+)/(?:0\.0\.0\.0|127\.0\.0\.1|::1?|#)?$`)
++)
++
++func clean(s string) (string, bool) {
++	s = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), ".")
++	return s, len(s) <= 253 && goodName.MatchString(s)
++}
++
++// nowhere: the addresses that lists use for "blocked".
++func nowhere(a netip.Addr) bool { return a.IsUnspecified() || a.IsLoopback() }
++
++// Parse reads a list. own: the rules that were typed on the page. There a
++// plain name also means all below it, and a name may get an address of its
++// own; a list from elsewhere must not send names to other places.
++func Parse(r io.Reader, own bool) (*Rules, error) {
++	l := &Rules{answers: map[string]netip.Addr{}}
++	sc := bufio.NewScanner(r)
++	sc.Buffer(make([]byte, 64<<10), 1<<20)
++	for sc.Scan() {
++		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\ufeff"))
++		if line == "" || line[0] == '!' || line[0] == '[' || line[0] == '#' && !strings.HasPrefix(line, "##") && !strings.HasPrefix(line, "#@#") {
++			continue
++		}
++		n := l.add(line, own)
++		if l.Count += n; n == 0 {
++			l.Skipped++
++		}
++	}
++	no := &Rules{answers: map[string]netip.Addr{}}
++	for _, x := range l.revoked {
++		no.add(x, own)
++		l.patterns = slices.DeleteFunc(l.patterns, func(p pattern) bool { return p.text == x })
++	}
++	for i, set := range l.names {
++		slices.Sort(set)
++		slices.Sort(no.names[i])
++		set = slices.DeleteFunc(slices.Compact(set), func(h uint64) bool {
++			_, gone := slices.BinarySearch(no.names[i], h)
++			return gone
++		})
++		l.names[i] = slices.Clip(set)
++	}
++	l.revoked = nil
++	return l, sc.Err()
++}
++
++func (l *Rules) name(kind int, name string) int {
++	l.names[kind] = append(l.names[kind], hash(name))
++	return 1
++}
++
++// add takes one line, and says how many rules it gave.
++func (l *Rules) add(line string, own bool) int {
++	if m := dnsmasqLine.FindStringSubmatch(line); m != nil {
++		if n, ok := clean(m[1]); ok {
++			return l.name(blockTree, n)
++		}
++		return 0
++	}
++	text, allow := line, false
++	if s, ok := strings.CutPrefix(line, "@@"); ok {
++		line, allow = s, true
++	}
++	if line == "" {
++		return 0
++	}
++	if line[0] != '/' && line[0] != '|' { // a hosts file, or a plain name
++		if i := strings.IndexByte(line, '#'); i >= 0 {
++			if i == 0 || line[i-1] != ' ' && line[i-1] != '\t' {
++				return 0 // example.com##.banner: what a browser hides in a page
++			}
++			line = strings.TrimSpace(line[:i])
++		}
++		f := strings.Fields(line)
++		if len(f) == 0 {
++			return 0
++		}
++		if a, err := netip.ParseAddr(f[0]); err == nil && !allow {
++			n := 0
++			for _, x := range f[1:] {
++				if x, ok := clean(x); ok && !slices.Contains(notNames, x) {
++					if nowhere(a) {
++						n += l.name(blockExact, x)
++					} else if own {
++						l.answers[x] = a
++						n++
++					}
++				}
++			}
++			return n
++		}
++		if len(f) > 1 {
++			return 0
++		}
++	}
++	// the options at the end
++	body, opts := line, ""
++	if line[0] == '/' {
++		i := strings.LastIndexByte(line, '/')
++		if i == 0 {
++			return 0
++		}
++		if body, opts = line[:i+1], line[i+1:]; opts != "" && opts[0] != '$' {
++			return 0
++		}
++		opts = strings.TrimPrefix(opts, "$")
++	} else if i := strings.IndexByte(line, '$'); i >= 0 {
++		body, opts = line[:i], line[i+1:]
++	}
++	if o := strings.Split(opts, ","); slices.Contains(o, "badfilter") {
++		o = slices.DeleteFunc(o, func(x string) bool { return x == "badfilter" })
++		x := strings.TrimSuffix(text, "$"+opts)
++		if len(o) > 0 {
++			x += "$" + strings.Join(o, ",")
++		}
++		l.revoked = append(l.revoked, x)
++		return 1
++	}
++	base, answer := blockExact, netip.Addr{}
++	if allow {
++		base = allowExact
++	}
++	if opts != "" {
++		for _, o := range strings.Split(opts, ",") {
++			k, v, _ := strings.Cut(strings.TrimSpace(o), "=")
++			switch {
++			case k == "important" && !allow:
++				base = mustExact
++			case k == "important":
++			case k == "dnsrewrite": // goes before an exception, as in AdGuard Home
++				p := strings.Split(v, ";")
++				a, err := netip.ParseAddr(p[len(p)-1])
++				switch {
++				case allow:
++				case err == nil && nowhere(a), strings.EqualFold(p[0], "NXDOMAIN"), strings.EqualFold(p[0], "REFUSED"):
++					base = mustExact
++				case err == nil && own:
++					answer = a
++				default:
++					return 0
++				}
++			default:
++				return 0 // for certain pages, clients or kinds of files: only a browser knows those
++			}
++		}
++	}
++	if body == "" {
++		return 0
++	}
++	if body[0] == '/' {
++		// a name has no backslash, so \\d can only have been meant as \d
++		return l.pattern(strings.ReplaceAll(body[1:len(body)-1], `\\`, `\`), "", base, text)
++	}
++	tree, start := strings.HasPrefix(body, "||"), strings.HasPrefix(body, "|")
++	body = strings.TrimLeft(body, "|")
++	b, end := strings.CutSuffix(body, "^")
++	if !end {
++		b, end = strings.CutSuffix(body, "|")
++	}
++	b = strings.ToLower(b)
++	if n, ok := clean(b); ok {
++		if answer.IsValid() {
++			l.answers[n] = answer
++			return 1
++		}
++		switch {
++		case tree && end, own && tree, own && !start && strings.Contains(n, "."):
++			return l.name(base+1, n)
++		case start && !tree && end, !start && strings.Contains(n, "."):
++			return l.name(base, n)
++		}
++	}
++	if s, ok := strings.CutPrefix(b, "*."); ok && !tree && !start {
++		if n, ok := clean(s); ok {
++			return l.name(base+2, n)
++		}
++	}
++	if answer.IsValid() || len(strings.Trim(b, "*.")) < 3 || strings.Trim(b, "abcdefghijklmnopqrstuvwxyz0123456789_-.*") != "" {
++		return 0 // with a path in it: DNS only knows the name
++	}
++	re := strings.ReplaceAll(regexp.QuoteMeta(b), `\*`, `.*`)
++	switch {
++	case tree:
++		re = `(?:^|\.)` + re
++	case start:
++		re = "^" + re
++	}
++	if end {
++		re += "$"
++	}
++	has := ""
++	for _, x := range strings.Split(b, "*") {
++		if len(x) > len(has) {
++			has = x
++		}
++	}
++	return l.pattern(re, has, base, text)
++}
++
++func (l *Rules) pattern(re, has string, kind int, text string) int {
++	if len(l.patterns) >= maxPatterns || len(re) > 1000 {
++		return 0
++	}
++	if re != strings.ToLower(re) { // names are in small letters here, and to ignore the difference is slow
++		re = "(?i)" + re
++	}
++	x, err := regexp.Compile(re)
++	if err != nil || x.MatchString("") {
++		return 0
++	}
++	l.patterns = append(l.patterns, pattern{x, has, kind, text})
++	return 1
++}
++
++// find: the strongest rule of this list for a name, and its text.
++func (l *Rules) find(name string) (v Verdict, must bool, rule string) {
++	best := -1
++	see := func(kind int, text string) {
++		rank := []int{0, 0, 0, 1, 1, 1, 2, 2, 2}[kind]
++		if rank > best {
++			best, rule = rank, text
++		}
++	}
++	for n, whole := name, true; ; whole = false {
++		h := hash(n)
++		for k, set := range l.names {
++			if whole && k%3 == 2 || !whole && k%3 == 0 || len(set) == 0 {
++				continue
++			}
++			if _, ok := slices.BinarySearch(set, h); ok {
++				t := map[int]string{0: n, 1: "||" + n + "^", 2: "*." + n}[k%3]
++				if k/3 == 1 {
++					t = "@@" + t
++				}
++				see(k, t)
++			}
++		}
++		i := strings.IndexByte(n, '.')
++		if i < 0 {
++			break
++		}
++		n = n[i+1:]
++	}
++	for _, p := range l.patterns {
++		if best < 2 && strings.Contains(name, p.has) && p.re.MatchString(name) {
++			see(p.kind, p.text)
++		}
++	}
++	switch best {
++	case 0:
++		return Block, false, rule
++	case 1:
++		return Allow, false, rule
++	case 2:
++		return Block, true, rule
++	}
++	return None, false, ""
++}
++
++// Answer is what is decided for a name, and by which list.
++type Answer struct {
++	Verdict Verdict
++	Addr    netip.Addr // own rules: this address in the place of the real one
++	Rule    string
++	List    int // index in the lists given; -1 = own rules
++}
++
++// Decide: the own rules go before all lists. Then a list's $important, then
++// any list's exception, then a block.
++func Decide(name string, own *Rules, lists []*Rules) Answer {
++	if own != nil {
++		if a, ok := own.answers[name]; ok {
++			return Answer{Block, a, name, -1}
++		}
++		if v, _, r := own.find(name); v != None {
++			return Answer{Verdict: v, Rule: r, List: -1}
++		}
++	}
++	res, rank := Answer{}, 0
++	for i, l := range lists {
++		if l == nil {
++			continue
++		}
++		v, must, r := l.find(name)
++		n := 0
++		switch {
++		case must:
++			n = 3
++		case v == Allow:
++			n = 2
++		case v == Block:
++			n = 1
++		}
++		if n > rank {
++			res, rank = Answer{Verdict: v, Rule: r, List: i}, n
++		}
++	}
++	return res
++}
+diff --git a/internal/adblock/server.go b/internal/adblock/server.go
+new file mode 100644
+index 0000000..543a1cf
+--- /dev/null
++++ b/internal/adblock/server.go
+@@ -0,0 +1,615 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package adblock
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"log"
++	"net"
++	"net/http"
++	"net/netip"
++	"os"
++	"os/exec"
++	"os/signal"
++	"path/filepath"
++	"regexp"
++	"runtime/debug"
++	"slices"
++	"sort"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"syscall"
++	"time"
++)
++
++const (
++	firstPort = 5300 // each network has its own port, so that it is known from where a question came
++	maxNets   = 32
++	Socket    = "/var/run/adblock.sock"
++	holdFor   = 25 // seconds that the firewall sends questions here without hearing from us
++)
++
++// Net is a network of this router, as the gateway half tells it.
++type Net struct {
++	ID   string `json:"id"`
++	Dev  string `json:"dev"`
++	Name string `json:"name"`
++	VLAN int    `json:"vlan"`
++	IP   string `json:"ip"`
++}
++
++// seen is a question that was asked, for the page. It is only in memory.
++type seen struct {
++	At      int64  `json:"at"`
++	Client  string `json:"client"`
++	Name    string `json:"name"`
++	Net     string `json:"net"`
++	Blocked bool   `json:"blocked"`
++	List    string `json:"list,omitempty"`
++	Rule    string `json:"rule,omitempty"`
++}
++
++type Server struct {
++	File, Lists string // the settings, and the folder with the lists
++	Upstream    string // the DNS server that is asked
++	Nets        func() ([]Net, error)
++	Run         func(script string) error // nft
++	Host        string                    // "" = on every address
++
++	mu     sync.RWMutex
++	c      Config
++	nets   []Net
++	rules  map[string]*Rules
++	states map[string]state
++	own    *Rules
++	bad    []string // own rules that do nothing
++	pause  time.Time
++	busy   string // the list that is being fetched
++	fault  string // the firewall did not take the rules
++	ports  map[string]*port
++	wake   chan struct{}
++	redo   map[string]bool // lists to fetch now
++
++	logMu  sync.Mutex
++	last   []seen // a ring
++	at     int
++	hours  [24]struct{ hour, all, blocked int64 }
++	names  map[string]int // how often a name was blocked
++	asking atomic.Int64
++}
++
++type port struct {
++	net   string
++	num   int
++	close func()
++}
++
++func New(file, lists string) *Server {
++	s := &Server{File: file, Lists: lists, Upstream: "127.0.0.1:53", Nets: askGateway, Run: nft,
++		rules: map[string]*Rules{}, states: map[string]state{}, ports: map[string]*port{}, names: map[string]int{},
++		wake: make(chan struct{}, 1), redo: map[string]bool{}}
++	var err error
++	if s.c, err = load(file); err != nil {
++		log.Printf("ADBLOCK: %s cannot be read, so it starts anew: %v", file, err)
++	}
++	s.ownRules()
++	return s
++}
++
++func (s *Server) ownRules() {
++	s.own, _ = Parse(strings.NewReader(s.c.Rules), true)
++	s.bad = badRules(s.c.Rules)
++}
++
++func askGateway() ([]Net, error) {
++	c := http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
++		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
++			var d net.Dialer
++			return d.DialContext(ctx, "unix", "/var/run/gateway.sock")
++		}}}
++	a, err := c.Get("http://gateway/networks")
++	if err != nil {
++		return nil, err
++	}
++	defer a.Body.Close()
++	var n []Net
++	if a.StatusCode != 200 {
++		return nil, errors.New(a.Status)
++	}
++	return n, json.NewDecoder(a.Body).Decode(&n)
++}
++
++func nft(script string) error {
++	c := exec.Command("nft", "-f", "-")
++	c.Stdin = strings.NewReader(script)
++	if out, err := c.CombinedOutput(); err != nil {
++		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
++	}
++	return nil
++}
++
++// -- the firewall ---------------------------------------------------------------------------------------------------
++
++var (
++	goodDev = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
++	goodMAC = regexp.MustCompile(`^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$`)
++)
++
++const (
++	table = "table inet adblock"
++	drop  = table + "\ndelete " + table + "\n"
++)
++
++// firewall is what nft gets: a table of its own, beside the one of UniFi. The
++// networks are in it for some seconds only, and are put there again all the time.
++// So when this program is not there, every question goes to the router's
++// ordinary DNS server again.
++func (s *Server) firewall(own []netip.Addr) string {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	if time.Now().Before(s.pause) {
++		return drop
++	}
++	var nets []string
++	for _, n := range s.nets {
++		if p := s.ports[n.ID]; p != nil && goodDev.MatchString(n.Dev) {
++			nets = append(nets, fmt.Sprintf("%q timeout %ds : %d", n.Dev, holdFor, p.num))
++		}
++	}
++	if len(nets) == 0 {
++		return drop
++	}
++	var b strings.Builder
++	b.WriteString(drop + table + " {\n\tmap nets { type ifname : inet_service; flags timeout; elements = { " + strings.Join(nets, ", ") + " }; }\n")
++	b.WriteString("\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat - 5; policy accept;\n")
++	b.WriteString("\t\tmeta l4proto != { tcp, udp } return\n\t\tth dport != 53 return\n")
++	var skip []string
++	for _, m := range s.c.Skip {
++		if goodMAC.MatchString(m) {
++			skip = append(skip, m)
++		}
++	}
++	if len(skip) > 0 {
++		b.WriteString("\t\tether saddr { " + strings.Join(skip, ", ") + " } return\n")
++	}
++	const to = "meta l4proto { tcp, udp } redirect to : iifname map @nets\n"
++	var v4, v6 []string
++	for _, a := range own {
++		if a = a.Unmap().WithZone(""); a.Is4() {
++			v4 = append(v4, a.String())
++		} else {
++			v6 = append(v6, a.String())
++		}
++	}
++	if len(v4) > 0 {
++		b.WriteString("\t\tip daddr { " + strings.Join(v4, ", ") + " } " + to)
++	}
++	if len(v6) > 0 {
++		b.WriteString("\t\tip6 daddr { " + strings.Join(v6, ", ") + " } " + to)
++	}
++	if s.c.Others { // a DNS server of your own, in another network, stays
++		b.WriteString("\t\tip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } " + to)
++		b.WriteString("\t\tip6 daddr 2000::/3 " + to)
++	}
++	b.WriteString("\t}\n}\n")
++	return b.String()
++}
++
++func addresses() (out []netip.Addr) {
++	l, _ := net.InterfaceAddrs()
++	for _, x := range l {
++		if p, err := netip.ParsePrefix(x.String()); err == nil && !p.Addr().IsLoopback() && !slices.Contains(out, p.Addr().WithZone("")) {
++			out = append(out, p.Addr().WithZone(""))
++		}
++	}
++	return out
++}
++
++// settle opens the ports of the networks that are on, closes the others, and
++// tells the firewall.
++func (s *Server) settle() {
++	s.mu.Lock()
++	for id, p := range s.ports {
++		if !slices.Contains(s.c.Nets, id) || !slices.ContainsFunc(s.nets, func(n Net) bool { return n.ID == id }) {
++			p.close()
++			delete(s.ports, id)
++		}
++	}
++	for _, n := range s.nets {
++		if s.ports[n.ID] != nil || !slices.Contains(s.c.Nets, n.ID) {
++			continue
++		}
++		for num := firstPort; num < firstPort+maxNets; num++ {
++			used := false
++			for _, p := range s.ports {
++				used = used || p.num == num
++			}
++			if used {
++				continue
++			}
++			p, err := s.listen(n.ID, num)
++			if err != nil {
++				log.Printf("ADBLOCK: port %d: %v", num, err)
++				continue
++			}
++			s.ports[n.ID] = p
++			break
++		}
++	}
++	s.mu.Unlock()
++	err := s.Run(s.firewall(addresses()))
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	was := s.fault
++	if s.fault = ""; err != nil {
++		s.fault = err.Error()
++	}
++	if s.fault != was && err != nil {
++		log.Printf("ADBLOCK: the firewall: %v", err)
++	}
++}
++
++// -- questions ------------------------------------------------------------------------------------------------------
++
++func (s *Server) listen(id string, num int) (*port, error) {
++	at := net.JoinHostPort(s.Host, fmt.Sprint(num))
++	u, err := net.ListenPacket("udp", at)
++	if err != nil {
++		return nil, err
++	}
++	t, err := net.Listen("tcp", at)
++	if err != nil {
++		u.Close()
++		return nil, err
++	}
++	go func() {
++		b := make([]byte, 4096)
++		for {
++			n, from, err := u.ReadFrom(b)
++			if errors.Is(err, net.ErrClosed) {
++				return
++			}
++			if err != nil {
++				continue
++			}
++			if s.asking.Add(1) > 2000 { // the device asks again
++				s.asking.Add(-1)
++				continue
++			}
++			m := slices.Clone(b[:n])
++			go func() {
++				defer s.asking.Add(-1)
++				if r := s.answer("udp", id, from, m); r != nil {
++					u.WriteTo(r, from)
++				}
++			}()
++		}
++	}()
++	go func() {
++		for {
++			c, err := t.Accept()
++			if errors.Is(err, net.ErrClosed) {
++				return
++			}
++			if err != nil {
++				time.Sleep(100 * time.Millisecond)
++				continue
++			}
++			go func() {
++				defer c.Close()
++				for range 100 {
++					c.SetDeadline(time.Now().Add(15 * time.Second))
++					m, err := readTCP(c)
++					if err != nil {
++						return
++					}
++					r := s.answer("tcp", id, c.RemoteAddr(), m)
++					if r == nil || writeTCP(c, r) != nil {
++						return
++					}
++				}
++			}()
++		}
++	}()
++	return &port{id, num, func() { u.Close(); t.Close() }}, nil
++}
++
++// decide looks a name up in the lists for this network.
++func (s *Server) decide(id, name string) (Answer, string) {
++	s.mu.RLock()
++	defer s.mu.RUnlock()
++	var l []*Rules
++	var n []string
++	for _, x := range s.c.Lists {
++		if r := s.rules[x.ID]; r != nil && x.On && (len(x.Nets) == 0 || slices.Contains(x.Nets, id)) {
++			l, n = append(l, r), append(n, x.Name)
++		}
++	}
++	a := Decide(name, s.own, l)
++	switch {
++	case a.Verdict == None:
++		return a, ""
++	case a.List < 0:
++		return a, "Your own rules"
++	}
++	return a, n[a.List]
++}
++
++func (s *Server) answer(network, id string, from net.Addr, m []byte) []byte {
++	q, err := readQuestion(m)
++	if err != nil || q.name == "" {
++		r, _ := ask(network, s.Upstream, m)
++		return r
++	}
++	if q.name == "use-application-dns.net" { // Firefox asks this: may I use a DNS server of my own? No.
++		return reply(m, q, rcodeNotExist, netip.Addr{})
++	}
++	a, list := s.decide(id, q.name)
++	if a.Verdict == Block {
++		s.note(from, id, q.name, list, a.Rule, true)
++		return blocked(m, q, a.Addr)
++	}
++	r, err := ask(network, s.Upstream, m)
++	if err != nil {
++		return reply(m, q, rcodeFail, netip.Addr{})
++	}
++	if a.Verdict == None { // an advertiser that hides behind a name of the site itself
++		for _, x := range aliases(r) {
++			if b, list := s.decide(id, x); b.Verdict == Block {
++				s.note(from, id, q.name, list, b.Rule, true)
++				return blocked(m, q, netip.Addr{})
++			}
++		}
++	}
++	s.note(from, id, q.name, list, a.Rule, false)
++	return r
++}
++
++const remember = 400
++
++func (s *Server) note(from net.Addr, id, name, list, rule string, blocked bool) {
++	client := ""
++	if p, err := netip.ParseAddrPort(from.String()); err == nil {
++		client = p.Addr().Unmap().WithZone("").String()
++	}
++	now := time.Now().Unix()
++	s.logMu.Lock()
++	defer s.logMu.Unlock()
++	h := &s.hours[now/3600%24]
++	if h.hour != now/3600 {
++		h.hour, h.all, h.blocked = now/3600, 0, 0
++	}
++	h.all++
++	if blocked {
++		h.blocked++
++		if len(s.names) > 5000 {
++			clear(s.names)
++		}
++		s.names[name]++
++	}
++	// a device asks for the IPv4 and the IPv6 address: one line
++	for i := 1; i <= 6 && i <= len(s.last); i++ {
++		x := &s.last[(s.at-i+remember)%remember%len(s.last)]
++		if x.Name == name && x.Client == client && now-x.At < 5 {
++			return
++		}
++	}
++	e := seen{now, client, name, id, blocked, list, rule}
++	if len(s.last) < remember {
++		s.last = append(s.last, e)
++	} else {
++		s.last[s.at] = e
++	}
++	s.at = (s.at + 1) % remember
++}
++
++// -- the lists ------------------------------------------------------------------------------------------------------
++
++func (s *Server) put(id string, l *Rules) {
++	s.mu.Lock()
++	s.rules[id] = l
++	s.mu.Unlock()
++}
++
++// restore reads the lists that were kept, before anything is sent here.
++func (s *Server) restore() {
++	if b, err := os.ReadFile(filepath.Join(s.Lists, "state.json")); err == nil {
++		json.Unmarshal(b, &s.states)
++	}
++	if s.states == nil {
++		s.states = map[string]state{}
++	}
++	for _, x := range s.c.Lists {
++		if !x.On {
++			continue
++		}
++		b, err := s.kept(x.ID)
++		if err == nil {
++			var l *Rules
++			if l, err = look(b); err == nil {
++				s.put(x.ID, l)
++				continue
++			}
++		}
++		t := s.states[x.ID]
++		t.Tag, t.Checked = "", time.Time{}
++		s.states[x.ID] = t
++	}
++	debug.FreeOSMemory()
++}
++
++func (s *Server) saveStates() {
++	s.mu.RLock()
++	b, _ := json.Marshal(s.states)
++	s.mu.RUnlock()
++	if err := write(filepath.Join(s.Lists, "state.json"), b); err != nil {
++		log.Printf("ADBLOCK: %v", err)
++	}
++}
++
++// due is the next list to fetch.
++func (s *Server) due(now time.Time) (x List, ok bool) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	for _, l := range s.c.Lists {
++		if !l.On {
++			continue
++		}
++		t := s.states[l.ID]
++		wait := freshFor
++		if t.Error != "" {
++			wait = againAfter
++		}
++		// a clock that was wrong when it was written must not stop the updates
++		if s.redo[l.ID] || s.rules[l.ID] == nil && t.Error == "" || now.Sub(t.Checked) >= wait || t.Checked.After(now.Add(time.Hour)) {
++			delete(s.redo, l.ID)
++			s.busy = l.ID
++			return l, true
++		}
++	}
++	return x, false
++}
++
++func (s *Server) refresh(ctx context.Context, x List) {
++	s.mu.RLock()
++	t, have := s.states[x.ID], s.rules[x.ID] != nil
++	s.mu.RUnlock()
++	if !have { // it was off: the version that was kept is there at once, also without internet
++		if b, err := s.kept(x.ID); err == nil && t.From == x.URL {
++			if l, err := look(b); err == nil {
++				s.put(x.ID, l)
++				have = true
++			}
++		}
++	}
++	address := x.URL
++	if n := newer(ctx, x.URL); n != "" {
++		address = n
++	}
++	tag := t.Tag
++	if !have || t.From != address {
++		tag = ""
++	}
++	now := time.Now().UTC().Truncate(time.Second)
++	b, tag, err := fetch(ctx, address, tag)
++	var l *Rules
++	if err == nil && b != nil {
++		l, err = look(b)
++	}
++	if ctx.Err() != nil {
++		return
++	}
++	if err != nil {
++		log.Printf("ADBLOCK: %s: %v", x.Name, err)
++		t.Error = err.Error()
++	} else {
++		t.Error = ""
++		if l != nil {
++			if err := s.keep(x.ID, b); err != nil {
++				log.Printf("ADBLOCK: %s: %v", x.Name, err)
++			}
++			t.Changed, t.Tag, t.From, t.Count, t.Skipped = now, tag, address, l.Count, l.Skipped
++			log.Printf("ADBLOCK: %s: %d rules", x.Name, l.Count)
++		}
++	}
++	t.Checked = now
++	s.mu.Lock()
++	s.busy = ""
++	if c := s.c.list(x.ID); c == nil || c.URL != x.URL { // removed or changed while it was being fetched
++		s.mu.Unlock()
++		if c == nil {
++			os.Remove(s.listFile(x.ID))
++		}
++		return
++	} else if address != x.URL && err == nil {
++		log.Printf("ADBLOCK: %s: a newer version, %s", x.Name, address)
++		c.URL = address
++		if err := s.c.save(s.File); err != nil {
++			log.Printf("ADBLOCK: %v", err)
++		}
++	}
++	if l != nil {
++		s.rules[x.ID] = l
++	}
++	s.states[x.ID] = t
++	s.mu.Unlock()
++	s.saveStates()
++	debug.FreeOSMemory()
++}
++
++// -- life -----------------------------------------------------------------------------------------------------------
++
++func (s *Server) poke() {
++	select {
++	case s.wake <- struct{}{}:
++	default:
++	}
++}
++
++func (s *Server) lists(ctx context.Context) {
++	for ctx.Err() == nil {
++		s.mu.RLock()
++		on := len(s.c.Nets) > 0
++		s.mu.RUnlock()
++		if on { // nothing goes to the internet as long as nobody uses it
++			if x, ok := s.due(time.Now()); ok {
++				s.refresh(ctx, x)
++				continue
++			}
++		}
++		select {
++		case <-ctx.Done():
++		case <-s.wake:
++		case <-time.After(time.Minute):
++		}
++	}
++}
++
++func (s *Server) networks() {
++	n, err := s.Nets()
++	if err != nil || len(n) == 0 {
++		return // it starts, or applies new settings: the networks are still there
++	}
++	n = slices.DeleteFunc(n, func(x Net) bool { return x.IP == "" })
++	sort.Slice(n, func(i, j int) bool { return n[i].VLAN < n[j].VLAN })
++	s.mu.Lock()
++	s.nets = n
++	s.mu.Unlock()
++}
++
++// Main runs until it is stopped.
++func (s *Server) Main(socket string) error {
++	debug.SetGCPercent(50)
++	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
++	defer stop()
++	os.Remove(socket)
++	old := syscall.Umask(0o177)
++	l, err := net.Listen("unix", socket)
++	syscall.Umask(old)
++	if err != nil {
++		return err
++	}
++	s.Run(drop) // it may have been here before, and have stopped badly
++	go http.Serve(l, s)
++	s.restore()
++	go s.lists(ctx)
++	for ctx.Err() == nil {
++		s.networks()
++		s.settle()
++		wait := 9 * time.Second
++		if len(s.nets) == 0 { // the gateway half starts at the same time
++			wait = time.Second
++		}
++		select {
++		case <-ctx.Done():
++		case <-time.After(wait):
++		}
++	}
++	s.Run(drop)
++	time.Sleep(200 * time.Millisecond) // the last answers
++	return nil
 +}
 diff --git a/internal/openwrt/acs_test.go b/internal/openwrt/acs_test.go
 index fbab5b9..9fa162d 100644
@@ -641,7 +2953,7 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index e4f0bbb..cb96e60 100644
+index 8e6b677..bce47e7 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -41,7 +41,23 @@ socket() {
@@ -668,7 +2980,7 @@ index e4f0bbb..cb96e60 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -67,8 +83,11 @@ drop() {
+@@ -67,39 +83,47 @@ drop() {
  serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
  unserve() {
  	serving || return 0
@@ -681,13 +2993,37 @@ index e4f0bbb..cb96e60 100644
 +	uci commit wireless; wifi reload
  	logger -t unifi-mesh "$1: no longer offered to other APs"
  }
- # The name of the mesh is hidden, but not on a channel with radar (52 to 144): there an AP that looks for
-@@ -86,20 +105,24 @@ veil() { # radio -> hidden or not
- veils() { # section, radio: as it should be now?
- 	[ -z "$2" ] || [ "$(uci -q get wireless.$1.hidden)" = "$(veil "$2")" ]
+-# The name of the mesh is hidden, but not on a channel with radar (52 to 144): there an AP that looks for
+-# a parent may only listen, not ask, so it would never find a hidden one. Many cards leave it at that.
+-veil() { # radio -> hidden or not
+-	local i c
+-	i=$(ubus call network.wireless status 2>/dev/null | jsonfilter -e "@['$1'].interfaces[*].ifname" 2>/dev/null | head -n 1)
+-	[ -n "$i" ] && c=$(iw dev "$i" info 2>/dev/null | sed -n 's/^[[:space:]]*channel \([0-9]*\) .*/\1/p')
+-	[ -n "$c" ] || c=$(uci -q get wireless.$1.channel)
+-	case "$c" in
+-	''|*[!0-9]*) c=$(uci -q get wireless.$AP.hidden); echo ${c:-1} ;;
+-	*) [ "$c" -ge 52 ] && [ "$c" -le 144 ] && echo 0 || echo 1 ;;
+-	esac
++# Is the mesh on the air? Radar channels stay silent for one minute, some for ten, before they start.
++aired() { # section, radio
++	local i
++	[ -n "$2" ] || return 0
++	i=$(ubus call network.wireless status 2>/dev/null | jsonfilter -e "@.*.interfaces[@.section='$1'].ifname" 2>/dev/null)
++	[ -n "$i" ] || return 1
++	case "$(ubus call "hostapd.$i" get_status 2>/dev/null | jsonfilter -e @.status)" in DFS|ACS|HT_SCAN|COUNTRY_UPDATE) return 0 ;; esac
++	[ "$(cat /sys/class/net/$i/operstate 2>/dev/null)" = up ]
+ }
+-veils() { # section, radio: as it should be now?
+-	[ -z "$2" ] || [ "$(uci -q get wireless.$1.hidden)" = "$(veil "$2")" ]
++again() { # radio
++	[ "$(uci -q get wireless.$1.disabled)" != 1 ] || return 0
++	logger -t unifi-mesh "the mesh is not on the air on $1: starting that radio again"
++	wifi down "$1"; wifi up "$1"
  }
 -serve() {
 -	uci -q delete wireless.$AP
++# UniFi hides the name of the mesh. Here it can be seen: a hidden one is only found by asking for it, which is
++# not allowed on a radar channel (52 to 144), and an answer that gets lost means no mesh.
 +sender() { # section, radio
  	uci batch <<UCI
 -set wireless.$AP=wifi-iface
@@ -705,7 +3041,7 @@ index e4f0bbb..cb96e60 100644
 +set wireless.$1.mode='ap'
 +set wireless.$1.network='lan'
 +set wireless.$1.ssid='$MESH_SSID'
-+set wireless.$1.hidden='$(veil "$2")'
++set wireless.$1.hidden='0'
 +set wireless.$1.encryption='psk2+ccmp'
 +set wireless.$1.key='$MESH_PSK'
 +set wireless.$1.wds='1'
@@ -719,29 +3055,56 @@ index e4f0bbb..cb96e60 100644
  	uci commit wireless; wifi reload
  	logger -t unifi-mesh "offering the mesh to other APs"
  }
-@@ -111,7 +134,8 @@ offer() {
+@@ -111,7 +135,14 @@ offer() {
  		none=0 have=$((have + 1))
  		[ $have -ge 5 ] || return
  		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] &&
 -			{ [ $((have % 15)) != 0 ] || veils $AP "$MESH_RADIO"; } || serve
 +			[ "$(uci -q get wireless.${AP}2.device)" = "$MESH_ALSO" ] &&
-+			{ [ $((have % 15)) != 0 ] || { veils $AP "$MESH_RADIO" && veils ${AP}2 "$MESH_ALSO"; }; } || serve
++			[ "$(uci -q get wireless.$AP.hidden)" = 0 ] || { silent=0 silent2=0; serve; return; }
++		[ $((have % 10)) = 0 ] || return 0
++		# not on the air for one to two minutes: that radio starts again, once
++		aired $AP "$MESH_RADIO" && silent=0 || silent=$((silent + 1))
++		aired ${AP}2 "$MESH_ALSO" && silent2=0 || silent2=$((silent2 + 1))
++		[ $silent != 6 ] || again "$MESH_RADIO"
++		[ $silent2 != 6 ] || again "$MESH_ALSO"
  	else
  		have=0 none=$((none + 1))
  		[ $none -ge 3 ] && unserve "no uplink"
-@@ -346,8 +370,9 @@ while :; do
+@@ -119,6 +150,8 @@ offer() {
+ }
+ have=0
+ none=0
++silent=0
++silent2=0
+ join() {
+ 	uci -q delete wireless.$STA
+ 	uci batch <<UCI
+@@ -379,11 +412,9 @@ while :; do
  		sleep 5
  		continue
  	fi
 -	MESH_ACCEPT= MESH_SERVE= MESH_IE=
 -	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_IE MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
+-	# chosen on the page of this AP: as uow does it from the UniFi's choice (MeshAccept)
+-	to=$(uci -q get unifi-openwrt.main.parent)
+-	[ ${#to} != 17 ] || MESH_ACCEPT="00:${to:3:11}:00/00:ff:ff:ff:ff:00"
 +	MESH_ACCEPT= MESH_SERVE= MESH_ALSO= MESH_IE=
 +	[ -z "$GATEWAY" ] || links
 +	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ALSO MESH_IE MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
  	if wired; then
  		lost=0 down=0 wait=60
  		meshing && drop "wired uplink back"
-@@ -407,11 +432,12 @@ func MeshAccept(serials ...string) []string {
+@@ -393,8 +424,6 @@ while :; do
+ 		[ $lost -ge 20 ] && ! meshing && join
+ 		up=0
+ 		meshing && linked && up=1
+-		meshing && [ "$(uci -q get wireless.$STA.bssid_whitelist)" != "$MESH_ACCEPT" ] && join "another parent"
+-		[ $((lost % (up ? 60 : 15))) != 0 ] || uow -parent "$(ls /sys/class/net | grep 'sta0$' | head -n 1 | grep . || echo -)" "$MESH_SSID" 0 - $up $MESH_ACCEPT >/dev/null 2>&1
+ 		offer $up
+ 		# The uplink is configured but does not associate. Seen on mwl8k after a
+ 		# boot with the uplink already in the config: the radio's first setup has
+@@ -445,11 +474,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -758,7 +3121,7 @@ index e4f0bbb..cb96e60 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -422,10 +448,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -460,10 +490,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}
@@ -771,6 +3134,18 @@ index e4f0bbb..cb96e60 100644
  	script := `set -e
  mkdir -p /etc/unifi-openwrt
  umask 077
+diff --git a/internal/openwrt/meshsim_test.go b/internal/openwrt/meshsim_test.go
+index 8f9ddd4..675577f 100644
+--- a/internal/openwrt/meshsim_test.go
++++ b/internal/openwrt/meshsim_test.go
+@@ -34,7 +34,6 @@ uci() {
+ 	[ "$1" = -q ] && shift
+ 	case "$1 $2" in
+ 	"get wireless.unifi_mesh"|"get wireless.unifi_meshap") [ -e "$D/s_${2#wireless.}" ] && echo wifi-iface ;;
+-	"get wireless.unifi_mesh."*) sed -n "s/^add_list $2='\(.*\)'$/\1/p" "$D/s_unifi_mesh" 2>/dev/null ;;
+ 	"get wireless.unifi_meshap."*) sed -n "s/^set $2='\(.*\)'$/\1/p" "$D/s_unifi_meshap" 2>/dev/null ;;
+ 	"delete wireless."*) s=${2#wireless.}; [ -e "$D/s_$s" ] && { rm "$D/s_$s"; echo "$T -$s" >> "$D/log"; } ;;
+ 	batch*) cat > "$D/b"; s=$(sed -n 's/^set wireless\.\([a-z_]*\)=wifi-iface$/\1/p' "$D/b"); mv "$D/b" "$D/s_$s"; echo "$T +$s" >> "$D/log" ;;
 diff --git a/internal/translate/enterprise.go b/internal/translate/enterprise.go
 index 3873765..6e747e4 100644
 --- a/internal/translate/enterprise.go
@@ -1035,10 +3410,10 @@ index 37fc391..a9d3472 100644
  	const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 diff --git a/internal/webui/gateway.go b/internal/webui/gateway.go
 new file mode 100644
-index 0000000..fe8592c
+index 0000000..54419e9
 --- /dev/null
 +++ b/internal/webui/gateway.go
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,173 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -1058,6 +3433,8 @@ index 0000000..fe8592c
 +	"strings"
 +	"syscall"
 +	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/adblock"
 +)
 +
 +// A box that is a gateway and an access point in one (Linksys MR8300). Its
@@ -1120,22 +3497,30 @@ index 0000000..fe8592c
 +
 +// half passes a question or a button on to the gateway half.
 +func (s *Server) half(w http.ResponseWriter, r *http.Request) {
++	s.pass(w, r, gatewaySocket, "/state", "The gateway part does not answer yet. After a start it takes about a minute.")
++}
++
++func (s *Server) adblock(w http.ResponseWriter, r *http.Request) {
++	s.pass(w, r, adblock.Socket, "/", "The ad blocker does not answer yet. After a start it takes about a minute.")
++}
++
++func (s *Server) pass(w http.ResponseWriter, r *http.Request, socket, state, silent string) {
 +	c := http.Client{Timeout: 90 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
 +		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 +			var d net.Dialer
-+			return d.DialContext(ctx, "unix", s.path(gatewaySocket))
++			return d.DialContext(ctx, "unix", s.path(socket))
 +		}}}
 +	var a *http.Response
 +	var err error
 +	if r.Method == http.MethodPost {
-+		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16)) // whole, so that its length goes along: Python's server needs that
++		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<18)) // whole, so that its length goes along: Python's server needs that
 +		a, err = c.Post("http://gateway/do", "application/json", bytes.NewReader(b))
 +	} else {
-+		a, err = c.Get("http://gateway/state")
++		a, err = c.Get("http://gateway" + state)
 +	}
 +	if err != nil {
-+		log.Printf("WEB: the gateway half: %v", err)
-+		fail(w, http.StatusBadGateway, "The gateway part does not answer yet. After a start it takes about a minute.")
++		log.Printf("WEB: %s: %v", socket, err)
++		fail(w, http.StatusBadGateway, silent)
 +		return
 +	}
 +	defer a.Body.Close()
@@ -1204,10 +3589,10 @@ index 0000000..fe8592c
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..25a3ae7
+index 0000000..e3a298b
 --- /dev/null
 +++ b/internal/webui/gateway.html
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,488 @@
 +<!-- words:  -->
 +access point
 +router
@@ -1259,6 +3644,24 @@ index 0000000..25a3ae7
 +.key{font:15px ui-monospace,Consolas,Menlo,monospace;background:var(--field);border-radius:5px;padding:2px 8px}
 +ul.plain{margin:10px 0 0;padding-left:18px;max-width:72ch}
 +h3{font-size:13px;margin:20px 0 0;font-weight:700}
++textarea{display:block;width:100%;min-height:120px;margin-top:5px;resize:vertical;font:13px/1.6 ui-monospace,Consolas,Menlo,monospace;color:var(--text);background:var(--field);border:1px solid transparent;border-radius:6px;padding:9px 11px}
++textarea:focus,select:focus{outline:0;border-color:var(--blue);background:var(--card)}
++.sw{flex:none;display:inline-block;position:relative;width:38px;height:22px;cursor:pointer}
++.sw input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
++.sw i{display:block;height:100%;border-radius:11px;background:var(--soft);opacity:.55;pointer-events:none}
++.sw i:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .12s}
++.sw :checked+i{background:var(--blue);opacity:1}.sw :checked+i:after{left:19px}
++.sw :focus-visible+i{outline:2px solid var(--blue);outline-offset:2px}
++@media (prefers-reduced-motion:reduce){.sw i:after{transition:none}}
++.items>div{display:flex;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
++.items{margin-top:12px}.items>div>.t{flex:1;min-width:0;overflow-wrap:anywhere}.items .bad{color:var(--bad)}
++.items>div:last-child{padding-bottom:0}
++button.small{padding:3px 10px;min-height:28px;font-size:13px;flex:none}
++.items>form{border-top:1px solid var(--line);padding:4px 0 16px}
++.boxes{display:flex;flex-wrap:wrap;gap:0 18px}.boxes .check{margin-top:8px}
++.nums{display:flex;flex-wrap:wrap;gap:8px 40px}.nums b{display:block;font-size:26px;line-height:1.25;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
++.line2{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.line2 input[type=text]{flex:1;min-width:180px;width:auto;margin:0}.line2 select{width:auto;min-width:150px;margin:0}
++tr.no td{color:var(--soft)}
 +.big{font-size:15px}
 +@media (max-width:760px){.cells{grid-template-columns:repeat(2,1fr)}.checks>div{grid-template-columns:14px 1fr}.checks>div span:last-child{grid-column:2}.hero{flex-wrap:wrap}}
 +<!-- before:  <symbol id="logo" -->
@@ -1287,6 +3690,7 @@ index 0000000..25a3ae7
 +<!-- after:    <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2.8"/></svg>Overview</button> -->
 +   <button data-p="ports2"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 4h14v12h-3v-3H6v3H3zM7 4v3M10 4v3M13 4v3"/></svg>Ports</button>
 +   <button data-p="networks"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M7.5 3h5v4h-5zM3 13h5v4H3zM12 13h5v4h-5zM10 7v3M5.5 13v-3h9v3"/></svg>Networks</button>
++   <button data-p="adblock"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5 16.5 5v4.5c0 4-2.7 6.700-6.500 8-3.800-1.300-6.500-4-6.500-8V5zM7.300 7.300l5.400 5.400M12.700 7.300l-5.400 5.400"/></svg>Ad blocking</button>
 +   <button data-p="test"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5 8 14.5 16 5.5"/></svg>Test it</button>
 +   <button data-p="take"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h13M13 4l3 3-3 3M17 13H4M7 10l-3 3 3 3"/></svg>Take over</button>
 +<!-- after:     <div class="card offer" id="offer" hidden><div><b id="oname"></b><p class="soft" id="onews"></p></div><button id="oshow">Show update</button></div> -->
@@ -1304,6 +3708,38 @@ index 0000000..25a3ae7
 +    <h1>Networks</h1>
 +    <div class="card"><div class="scroll" style="margin-top:0"><table><thead><tr><th>Name<th>VLAN<th>Address of the gateway<th>Addresses it gives<th class="n">Devices</tr></thead><tbody id="ntable"></tbody></table></div><div id="nkept"></div></div>
 +    <div class="card"><h2>Devices</h2><div class="scroll"><table><thead><tr><th>Name<th>Address<th>MAC address<th>Network<th>Where</tr></thead><tbody id="ctable"></tbody></table></div></div>
++   </section>
++
++   <section id="adblock" hidden>
++    <h1>Ad blocking</h1>
++    <p class="note bad" id="aerr" role="alert" hidden style="margin:0 0 16px"></p>
++    <div class="card"><div class="nums" id="anums"></div><div class="row"><button class="quiet" id="apause"></button><span class="soft" id="anow" role="status"></span></div></div>
++    <div class="card"><h2>Networks</h2><p class="soft">Where ads are blocked. UniFi does not change this, and does not need to know.</p><div class="items" id="anets"></div>
++     <label class="check"><input type="checkbox" id="aothers"><span>Also for devices that use another DNS server on the internet<br><span class="soft">Many televisions and apps ask Google or Cloudflare, and not this router. A DNS server of your own, in one of your networks, is left alone.</span></span></label></div>
++    <div class="card"><h2>Lists</h2><p class="soft">Each list that is on is looked at for a new version every day.</p><div class="items" id="alists"></div>
++     <form id="aadd" style="max-width:560px;margin-top:8px">
++      <label class="f">Add a list<select id="aknown"></select></label>
++      <div id="aown"><label class="f">Address of the list<input type="text" id="aurl" autocomplete="off" spellcheck="false" placeholder="https://"></label><label class="f">Name<input type="text" id="aname" autocomplete="off" placeholder="Taken from the address when you leave this empty"></label></div>
++      <p class="err" role="alert"></p><div class="row"><button>Add</button><button type="button" class="quiet" id="aupdate">Look for new versions now</button></div>
++     </form></div>
++    <div class="card"><h2>Your own rules</h2><p class="soft">They go before all lists.</p>
++     <div class="line2"><input type="text" id="aone" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ads.example.com" aria-label="Name to block or to allow"><button id="ablock">Block</button><button class="quiet" id="aallow">Allow</button><button class="quiet" id="alook">What happens with it?</button></div>
++     <p id="alookt" role="status" style="margin-top:10px"></p>
++     <form id="arules"><label class="f">All rules, one on a line<textarea id="atext" spellcheck="false" autocapitalize="none" placeholder="ads.example.com&#10;@@shop.example.com&#10;10.0.0.5 nas.home"></textarea></label><p class="err" id="abad" role="alert"></p><div class="row"><button>Save</button><span class="soft" id="asaved" role="status"></span></div></form>
++     <details><summary>What can I write there?</summary><div class="scroll"><table><tbody>
++      <tr><td><code>ads.example.com</code><td class="wrap">Blocks this name, and all names below it</tr><tr><td><code>@@shop.example.com</code><td class="wrap">Allows it, whatever the lists say</tr><tr><td><code>ads*.example.com</code><td class="wrap">Blocks all names that look like this</tr>
++      <tr><td><code>/^ads?\d+\./</code><td class="wrap">A regular expression</tr><tr><td><code>10.0.0.5 nas.home</code><td class="wrap">Gives this name an address of your own</tr><tr><td><code># text</code><td class="wrap">A note for yourself</tr></tbody></table></div>
++      <p class="soft">Rules of AdGuard and lines of a hosts file work too.</p></details></div>
++    <div class="card"><h2>What was asked lately</h2><p class="soft">Only in the memory of this router: a restart empties it.</p>
++     <div class="line2"><select id="afilter" aria-label="Which ones"><option value="blocked">Only what was blocked</option><option value="all">Everything</option></select><input type="text" id="afind" autocomplete="off" spellcheck="false" placeholder="Device or name" aria-label="Device or name"><button class="quiet" id="aforget">Empty it</button></div>
++     <div class="scroll"><table><thead><tr><th>Name<th><th>What happened<th>Device<th>Time</tr></thead><tbody id="alog"></tbody></table></div></div>
++    <div class="card"><h2>Devices that are left alone</h2><p class="soft">Nothing is blocked for these, in any network.</p><div class="items" id="askip"></div>
++     <div class="line2"><select id="adev" aria-label="Device"></select><button class="quiet" id="aleave">Leave alone</button></div></div>
++    <div class="card"><h2>Good to know</h2><ul class="plain">
++     <li>Something does not work any more? Look above at what was blocked, and press <b>Allow</b>. The device can take a minute to notice, or restart the app.</li>
++     <li>Ads that come from the same address as the video or the page itself stay, as on YouTube. No router can take those out.</li>
++     <li>The list for Prime Video is an experiment of its maker. It can fail, and Prime Video can stop working with it. Then switch that list off.</li>
++     <li>A device with a VPN, iCloud Private Relay, or its own encrypted DNS goes around this. The list <i>HaGeZi: no DNS around it</i> closes most of those ways.</li></ul></div>
 +   </section>
 +
 +   <section id="test" hidden>
@@ -1531,7 +3967,7 @@ index 0000000..25a3ae7
 + list('Names (DNS)',['Name','Address'],p.dns_records.map(r=>tr(r.name,r.ip)))
 + if(p.upnp)more.push(el('h3','UPnP'),el('p','On, in '+(p.networks.filter(n=>n.upnp).map(n=>n.name).join(', ')||'no network')+'.','soft'))
 + put('#kmore',...more)
-+ const wl=p.wifi.filter(w=>w.on),later=[wl.length&&'Your Wi-Fi: '+wl.map(w=>w.name).join(', ')+'. Your other access points keep sending them in the meantime.',...p.later.map(cap)].filter(Boolean)
++ const wl=(p.wifi||[]).filter(w=>w.on),later=[wl.length&&'Your Wi-Fi: '+wl.map(w=>w.name).join(', ')+'. Your other access points keep sending them in the meantime.',...(p.later||[]).map(cap)].filter(Boolean)
 + $('#klater').hidden=!later.length;put('#kl',...later.map(x=>el('li',x)))
 + const notes=['Is there a config.gateway.json for your old gateway? A Gateway Max does not use that file.',...p.notes]
 + put('#kn',...notes.map(x=>el('li',x)))
@@ -1543,6 +3979,96 @@ index 0000000..25a3ae7
 + const u='http://'+bare(gw.plan.networks[0].cidr)
 + $('#ktitle').textContent='It has taken over';put('#ksteps',steps(['Put the cable of the modem in the ',B('Internet'),' port, and that of your network in port ',B('1'),'.'],['Open ',link(u),' and sign in with the same password. If your computer does not get there, take its cable out and put it back.']));put('#kbuttons')
 +}
++
++// ad blocking
++let ab=null, abAt=0, abText=false, abEdit='', abSig=''
++const known=[['HaGeZi Pro: stricter, more is blocked','https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt'],['OISD: rarely blocks too much','https://big.oisd.nl/'],['StevenBlack: ads and malware','https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts'],
++ ['HaGeZi: no DNS around it','https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/doh-vpn-proxy-bypass.txt'],['HaGeZi: malware and fraud','https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.medium.txt'],
++ ['AdGuard DNS filter','https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt'],['Prime Video filtering','https://raw.githubusercontent.com/ajstrick81/Prime-Video-Filtering/main/Prime%20Video%20v3.6']]
++const button=(t,f,c)=>{const b=el('button',t,c||'quiet small');b.type='button';b.onclick=f;return b}
++const toggle=(on,label,f)=>{const l=el('label',null,'sw'),i=el('input');i.type='checkbox';i.checked=on;i.setAttribute('aria-label',label);i.setAttribute('role','switch');i.onchange=()=>f(i.checked);l.append(i,el('i'));return l}
++const item=(...n)=>{const d=el('div');d.append(...n);return d}
++const text=(a,b,c)=>{const t=el('div',null,'t');t.append(el('b',a));if(b)t.append(el('br'),el('span',b,'soft'));if(c)t.append(el('br'),el('span',c,'bad'));return t}
++const num=n=>(n||0).toLocaleString()
++const boxes=(nets,has)=>{const d=el('div',null,'boxes');nets.forEach(n=>{const l=el('label',null,'check'),i=el('input');i.type='checkbox';i.value=n.id;i.checked=has.includes(n.id);l.append(i,el('span',n.name));d.append(l)});return d}
++async function abDo(o){
++ try{ab=await api('adblock',o);$('#aerr').hidden=true;abAt=Date.now();drawAdblock();return true}
++ catch(e){$('#aerr').textContent=e.message;$('#aerr').hidden=false;abSig='';drawAdblock();$('#aerr').scrollIntoView({block:'center'});return false}
++}
++async function abLoad(){
++ if(page!='adblock'||abLoad.busy)return
++ abLoad.busy=true
++ try{ab=await api('adblock');abAt=Date.now();$('#aerr').hidden=!ab.fault;$('#aerr').textContent=ab.fault?'The firewall did not take the rules for ad blocking, so nothing is blocked: '+ab.fault:'';drawAdblock()}
++ catch(e){$('#aerr').hidden=false;$('#aerr').textContent=e.message}
++ abLoad.busy=false
++}
++setInterval(()=>{if(!document.hidden&&page=='adblock'&&!$('#app').hidden)abLoad()},3000)
++document.querySelector('nav button[data-p=adblock]').addEventListener('click',()=>setTimeout(abLoad))
++function drawAdblock(){
++ if(!ab)return
++ const on=ab.nets.filter(i=>ab.networks.some(n=>n.id==i)),share=ab.all?Math.round(ab.blocked*100/ab.all):0
++ const stat=(n,t)=>{const d=el('div');d.append(el('b',n),el('span',t,'soft'));return d}
++ put('#anums',stat(num(ab.blocked),'blocked in the last 24 hours'),stat(share+'%','of '+num(ab.all)+' questions'),stat(num(ab.lists.reduce((a,l)=>a+(l.on?l.count:0),0)+ab.rule_count),'rules'))
++ $('#apause').hidden=!on.length;$('#apause').textContent=ab.pause?'Go on now':'Pause for 30 minutes'
++ $('#anow').textContent=!on.length?'Off. Switch it on for a network below.':ab.pause?'Paused: nothing is blocked for another '+Math.ceil(ab.pause/60)+' min.':'On in '+on.map(i=>ab.networks.find(n=>n.id==i).name).join(', ')+'.'
++ $('#aothers').checked=ab.others
++ // what somebody is busy with is drawn again only when something changed
++ const names={},sig=JSON.stringify([ab.networks,ab.nets,ab.lists,ab.skip,abEdit])
++ ;(gw.clients||[]).forEach(c=>names[c.ip]=names[c.mac]=c.hostname)
++ if(sig!=abSig){
++  abSig=sig
++  put('#anets',...ab.networks.map(n=>item(text(n.name,(n.vlan>1?'VLAN '+n.vlan+', ':'')+bare(n.ip)),toggle(ab.nets.includes(n.id),'Block ads in '+n.name,v=>abDo({do:'net',id:n.id,on:v})))))
++  put('#alists',...(ab.lists.length?ab.lists.flatMap(l=>{
++   const where=l.nets&&l.nets.length?'Only in '+(l.nets.map(i=>(ab.networks.find(n=>n.id==i)||{}).name).filter(Boolean).join(', ')||'a network that is gone'):''
++   const info=l.busy&&on.length?'Being fetched\u2026':!l.on?'Off':l.count?num(l.count)+' rules, '+(l.checked?'looked at '+new Date(l.checked).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):''):on.length?'Not fetched yet':'Is fetched as soon as you switch on a network'
++   const row=item(toggle(l.on,l.name,v=>abDo({do:'list',id:l.id,on:v})),text(l.name,[info,where].filter(Boolean).join('. '),l.on&&l.error?'The last time it did not work: '+l.error+'.'+(l.count?' The former version stays in use.':''):''),button(abEdit==l.id?'Close':'Change',()=>{abEdit=abEdit==l.id?'':l.id;drawAdblock()}))
++   if(abEdit!=l.id)return [row]
++   const f=el('form'),field=(t,v)=>{const a=el('label',t,'f'),i=el('input');i.type='text';i.value=v;a.append(i);f.append(a);return i}
++   const name=field('Name',l.name),url=field('Address',l.url);url.spellcheck=false
++   f.append(el('p','Use it only in these networks. None chosen: in all.','soft'));f.lastChild.style.marginTop='14px'
++   const b=boxes(ab.networks,l.nets||[]),r=el('div',null,'row'),save=el('button','Save');f.append(b)
++   r.append(save,button('Remove this list',()=>{if(confirm('Remove '+l.name+'?')){abEdit='';abDo({do:'remove',id:l.id})}},'danger'));f.append(r)
++   f.onsubmit=async e=>{e.preventDefault();if(await abDo({do:'edit',id:l.id,name:name.value,url:url.value,nets:[...b.querySelectorAll(':checked')].map(i=>i.value)})){abEdit='';drawAdblock()}}
++   return [row,f]
++  }):[el('p','No lists. Add one below.','soft')]))
++  put('#askip',...ab.skip.map(m=>item(text(names[m]||'Unknown',m),button('Block ads again',()=>abDo({do:'skip',mac:m,on:false})))))
++  const was=$('#aknown').value;put('#aknown',...[['Another one: by its address',''],...known.filter(k=>!ab.lists.some(l=>l.url==k[1]))].map(k=>{const o=el('option',k[0]);o.value=k[1];return o}))
++  $('#aknown').value=known.some(k=>k[1]==was)&&!ab.lists.some(l=>l.url==was)?was:'';$('#aknown').onchange()
++ }
++ if(!abText&&document.activeElement!=$('#atext'))$('#atext').value=ab.rules
++ $('#abad').textContent=ab.bad_rules.length&&!abText?'Not understood, so not used: '+ab.bad_rules.join('   '):''
++ if(document.activeElement!=$('#adev')){const c=(gw.clients||[]).filter(c=>!ab.skip.includes(c.mac)),was=$('#adev').value;put('#adev',...(c.length?c:[{mac:'',hostname:'No other device seen'}]).map(c=>{const o=el('option',(c.hostname||'Unknown')+(c.ip?' ('+c.ip+')':''));o.value=c.mac;return o}));if(c.some(x=>x.mac==was))$('#adev').value=was;$('#aleave').disabled=!c.length}
++ const find=$('#afind').value.trim().toLowerCase(),net=i=>(ab.networks.find(n=>n.id==i)||{}).name||''
++ if(!$('#alog').matches(':hover')||!$('#alog').children.length||drawAdblock.now){
++  drawAdblock.now=false
++  const l=ab.last.filter(x=>($('#afilter').value=='all'||x.blocked)&&(!find||x.name.includes(find)||x.client.includes(find)||(names[x.client]||'').toLowerCase().includes(find))).slice(0,100)
++  put('#alog',...(l.length?l.map(x=>{const b=button(x.blocked?'Allow':'Block',()=>{drawAdblock.now=true;abDo({do:'rule',name:x.name,on:!x.blocked})}),n=el('span',x.name);n.style.cssText='display:block;min-width:150px;overflow-wrap:anywhere'
++   const t=tr(n,span2(b),(x.blocked?'Blocked by ':x.list?'Allowed by ':'')+(x.list||'').replace(/^Your/,'your'),names[x.client]||x.client,new Date(x.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}));t.title=net(x.net)+(x.rule?', rule '+x.rule:'')
++   t.children[1].className='';return t}):[none(on.length?'Nothing yet':'Off')]))
++ }
++}
++const none=t=>{const r=tr(t);r.firstChild.colSpan=5;return r}
++const fresh=()=>{drawAdblock.now=true;drawAdblock()}
++$('#afilter').onchange=fresh;$('#afind').oninput=fresh
++$('#aothers').onchange=e=>abDo({do:'others',on:e.target.checked})
++$('#apause').onclick=()=>abDo({do:'pause',minutes:ab&&ab.pause?0:30})
++$('#aupdate').onclick=()=>abDo({do:'update'})
++$('#aforget').onclick=()=>{drawAdblock.now=true;abDo({do:'forget'})}
++$('#aleave').onclick=()=>{if($('#adev').value)abDo({do:'skip',mac:$('#adev').value,on:true})}
++$('#aknown').onchange=()=>{$('#aown').hidden=!!$('#aknown').value}
++form('#aadd',async()=>{
++ const u=$('#aknown').value,k=known.find(k=>k[1]==u)
++ ab=await api('adblock',{do:'add',url:u||$('#aurl').value,name:k?k[0].replace(/: (stricter|rarely|ads).*/,''):$('#aname').value});clear('#aurl','#aname');$('#aknown').value='';drawAdblock()
++})
++const one=on=>async()=>{if(!$('#aone').value.trim())return $('#aone').focus();$('#alookt').textContent='';if(await abDo({do:'rule',name:$('#aone').value,on})){$('#alookt').textContent=$('#aone').value.trim()+(on?' is blocked now.':' is allowed now.');$('#aone').value=''}}
++$('#ablock').onclick=one(true);$('#aallow').onclick=one(false)
++$('#alook').onclick=async()=>{
++ if(!$('#aone').value.trim())return $('#aone').focus()
++ const ids=ab.nets.length?ab.nets:ab.networks.slice(0,1).map(n=>n.id),r=[];try{for(const id of ids){const x=await api('adblock',{do:'look',name:$('#aone').value,id});if(!r.some(y=>y.text==x.text))r.push({...x,id})}}catch(e){r.push({text:e.message})}
++ $('#alookt').textContent=r.map(x=>(r.length>1?(ab.networks.find(n=>n.id==x.id)||{}).name+': ':'')+x.text).join(' ')
++}
++$('#atext').oninput=()=>{abText=true;$('#asaved').textContent=''}
++form('#arules',async()=>{ab=await api('adblock',{do:'rules',rules:$('#atext').value});abText=false;$('#atext').blur();$('#asaved').textContent='Saved. '+num(ab.rule_count)+(ab.rule_count==1?' rule.':' rules.');drawAdblock()})
 +
 +// start settings
 +let stouched=false
@@ -1668,10 +4194,10 @@ index 0000000..5b37321
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index 37f54cb..05e3b9a 100644
+index e655e39..eca3b46 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
-@@ -430,7 +430,7 @@ async function updates(u){
+@@ -444,7 +444,7 @@ async function updates(u){
   $('#updates').hidden=$('#ucard').hidden=!known
   $('#offer').hidden=!n;if(n){$('#oname').textContent='Version '+n.version+' is available';$('#onews').textContent=n.news}
   $('#uname').textContent=n?'Version '+n.version+' is available':u.mode=='off'?'Updates are off':'Software updates'
@@ -1680,7 +4206,7 @@ index 37f54cb..05e3b9a 100644
    'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
   $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
   if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
-@@ -441,7 +441,7 @@ async function updates(u){
+@@ -455,7 +455,7 @@ async function updates(u){
   $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
   $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
   clearTimeout(fast)
@@ -1689,7 +4215,7 @@ index 37f54cb..05e3b9a 100644
   if(d.what)fast=setTimeout(updates,1200)
  }
  $('#oshow').onclick=()=>show('firmware')
-@@ -458,7 +458,7 @@ $('#sgo').onclick=async()=>{
+@@ -472,7 +472,7 @@ $('#sgo').onclick=async()=>{
   $('#serr').hidden=true;$('#sgo').disabled=true
   try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
  }
@@ -1698,7 +4224,7 @@ index 37f54cb..05e3b9a 100644
  
  // firmware
  const drop=$('#drop')
-@@ -498,7 +498,7 @@ $('#install').onclick=async()=>{
+@@ -512,7 +512,7 @@ $('#install').onclick=async()=>{
   }catch(e){bad(e.message)}
   $('#install').disabled=false
  }
@@ -1707,7 +4233,7 @@ index 37f54cb..05e3b9a 100644
   clearInterval(timer);reset()
   $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
   const t0=Date.now(),bar=$('#wbar i')
-@@ -508,6 +508,9 @@ function wait(title,text,secs,leave){
+@@ -522,6 +522,9 @@ function wait(title,text,secs,leave){
    bar.style.width=Math.min(100,100*s/secs)+'%'
    if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
    if(s<8)return
@@ -1798,10 +4324,10 @@ index edce1b6..592c2b1 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 075fb97..d30baa1 100644
+index 4095fd5..148f959 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
-@@ -50,7 +50,7 @@ const (
+@@ -51,7 +51,7 @@ const (
  	idle       = 30 * time.Minute
  	tries      = 5 // wrong passwords, then a pause
  	lockout    = time.Minute
@@ -1810,7 +4336,7 @@ index 075fb97..d30baa1 100644
  	reserveRAM = 16 << 20 // what sysupgrade needs besides the file
  	leastRAM   = 5 << 20  // the same, after everything that can be missed has stopped
  
-@@ -103,10 +103,20 @@ type upload struct {
+@@ -104,10 +104,20 @@ type upload struct {
  	path    string
  }
  
@@ -1832,7 +4358,7 @@ index 075fb97..d30baa1 100644
  		Run: func(name string, args ...string) ([]byte, error) {
  			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
  			defer cancel()
-@@ -130,6 +140,10 @@ func (s *Server) Handler() http.Handler {
+@@ -131,6 +141,10 @@ func (s *Server) Handler() http.Handler {
  	mux := http.NewServeMux()
  	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
  		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -1843,15 +4369,16 @@ index 075fb97..d30baa1 100644
  		w.Write(page)
  	})
  	mux.HandleFunc("GET /api/hello", s.hello)
-@@ -145,6 +159,7 @@ func (s *Server) Handler() http.Handler {
+@@ -147,6 +161,8 @@ func (s *Server) Handler() http.Handler {
  	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
  	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
  	mux.HandleFunc("POST /api/original", s.with(false, s.original))
 +	mux.HandleFunc("/api/gateway", s.with(false, s.half))
++	mux.HandleFunc("/api/adblock", s.with(false, s.adblock))
  	mux.HandleFunc("POST /api/reboot", s.with(false, s.reboot))
  	mux.HandleFunc("POST /api/reset", s.with(false, s.reset))
  	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-@@ -243,6 +258,9 @@ func (s *Server) product() string {
+@@ -245,6 +261,9 @@ func (s *Server) product() string {
  	b := s.read("/tmp/sysinfo/board_name")
  	_, b, _ = strings.Cut(b, ",")
  	b, _, _ = strings.Cut(b, "-v")
@@ -1861,7 +4388,7 @@ index 075fb97..d30baa1 100644
  	if b == "" {
  		return "Access point"
  	}
-@@ -452,7 +470,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+@@ -454,7 +473,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
  	}
  	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
  		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
@@ -1874,7 +4401,7 @@ index 075fb97..d30baa1 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -672,7 +694,11 @@ func (s *Server) state() (st struct {
+@@ -686,7 +709,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -1887,7 +4414,7 @@ index 075fb97..d30baa1 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -858,6 +884,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -872,6 +899,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -1899,7 +4426,7 @@ index 075fb97..d30baa1 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -957,7 +988,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -971,7 +1003,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {
@@ -1908,7 +4435,7 @@ index 075fb97..d30baa1 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
-@@ -973,7 +1004,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -987,7 +1019,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  // network and this program.
  func (s *Server) flash(args ...string) error {
  	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))
@@ -1924,7 +4451,7 @@ index 075fb97..d30baa1 100644
  	}
  	s.mu.Lock()
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
-index 246fc18..6c03d3c 100644
+index 947bf79..4c6972f 100644
 --- a/internal/webui/webui_test.go
 +++ b/internal/webui/webui_test.go
 @@ -389,6 +389,40 @@ func (a *ap) ran(what string) bool {

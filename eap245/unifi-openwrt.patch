@@ -252,7 +252,7 @@ index 3bb5462..209d101 100644
  // time (a DHCP lease can come late or change). Without one, the address the
  // daemon read at its start.
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 48a25e6..2609ed4 100644
+index 48a25e6..6693da3 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -10,7 +10,8 @@
@@ -265,7 +265,7 @@ index 48a25e6..2609ed4 100644
  //   - a made-up device uses only a locally administered MAC (02:...);
  //   - optional read-only UniFi health check (GET) every -health-every;
  //   - bad answers: keep informing, up to a minute apart (-max-errors N
-@@ -52,16 +53,28 @@ import (
+@@ -52,16 +53,41 @@ import (
  	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
  	"github.com/antoniocosta/unifi-openwrt/internal/translate"
  	"github.com/antoniocosta/unifi-openwrt/internal/unifiapi"
@@ -284,6 +284,19 @@ index 48a25e6..2609ed4 100644
 +		}
 +		return
 +	}
++	if len(os.Args) > 2 && os.Args[1] == "-parent" { // mesh.sh: whom to connect to
++		if err := openwrt.SeekParent(os.Args[2:]); err != nil {
++			fmt.Fprintln(os.Stderr, err)
++			os.Exit(1)
++		}
++		return
++	}
++	if len(os.Args) == 3 && os.Args[1] == "-circle" { // mesh.sh: does the parent hang on our own cable?
++		if !openwrt.Circle(os.Args[2]) {
++			os.Exit(1)
++		}
++		return
++	}
  	// A small heap matters more than collector time on an AP: With the
  	// default target the daemon held about 6 MB of heap memory, with this
  	// one about 3 MB (measured on an AP with two radios). GOGC overrides it.
@@ -295,7 +308,7 @@ index 48a25e6..2609ed4 100644
  	console := flag.String("console", "192.168.1.1", "console host for read-only health checks")
  	macStr := flag.String("mac", "02:6f:77:72:74:01", "device MAC: made-up (02:...) without -ap; with -ap it must equal the AP's br-lan MAC")
  	apAddr := flag.String("ap", "", "real OpenWrt AP to report (ssh host:port); empty = made-up device")
-@@ -73,7 +86,9 @@ func main() {
+@@ -73,7 +99,9 @@ func main() {
  	uplinkName := flag.String("uplink-port", "", "port that is always the uplink (e.g. wan); empty = the port the gateway is behind")
  	flag.BoolVar(&force11k, "force-11k", false, "802.11k on for every WLAN, also when the controller leaves it off (its UI has no switch for it)")
  	flag.BoolVar(&meshUplink, "mesh-uplink", false, "join the site's mesh as a wireless uplink when no cable has link (AP-side watcher)")
@@ -305,7 +318,7 @@ index 48a25e6..2609ed4 100644
  	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
  	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
  	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
-@@ -92,6 +107,7 @@ func main() {
+@@ -92,6 +120,7 @@ func main() {
  	dump := flag.String("dump", "", "write what the daemon reads from the AP to this file, with MAC and IP addresses, SSIDs and names replaced, and exit (to attach to a bug report; \"-\" = standard output)")
  	ftOn := flag.Bool("ft-relay", true, "relay 802.11r key exchange and roam announcements between this AP and UniFi APs (daemon on the AP, kernel veth driver)")
  	ftVerbose := flag.Bool("ft-verbose", false, "log every relayed 802.11r frame and roam announcement")
@@ -313,7 +326,7 @@ index 48a25e6..2609ed4 100644
  	maxErrors := flag.Int("max-errors", 0, "stop after this many bad answers in a row (0 = never: keep trying, up to a minute apart)")
  	flag.Parse()
  	if h, _, err := net.SplitHostPort(*apAddr); err == nil {
-@@ -99,6 +115,10 @@ func main() {
+@@ -99,6 +128,10 @@ func main() {
  	}
  	uplinkPort = *uplinkName
  	log.SetFlags(log.Ldate | log.Ltime)
@@ -324,7 +337,7 @@ index 48a25e6..2609ed4 100644
  	if *listModels {
  		for _, m := range models.All() {
  			fmt.Println(m)
-@@ -141,6 +161,7 @@ func main() {
+@@ -141,6 +174,7 @@ func main() {
  	if err != nil || len(mac) != 6 || mac[0]&0x01 != 0 {
  		log.Fatalf("bad MAC %q", *macStr)
  	}
@@ -332,7 +345,7 @@ index 48a25e6..2609ed4 100644
  	var ap *openwrt.Client
  	var snap *openwrt.Snapshot
  	if *apAddr == "" {
-@@ -194,18 +215,32 @@ func main() {
+@@ -194,18 +228,32 @@ func main() {
  		log.Fatal(err)
  	}
  	if !found {
@@ -369,7 +382,7 @@ index 48a25e6..2609ed4 100644
  	}
  	x := &device.Session{
  		S: st, Boot: time.Now(), StateDir: *stateDir,
-@@ -224,6 +259,14 @@ func main() {
+@@ -224,6 +272,14 @@ func main() {
  			log.Fatal(err)
  		}
  	}
@@ -384,7 +397,7 @@ index 48a25e6..2609ed4 100644
  	if *apAddr == "local" { // the daemon runs on the AP: logread is ours
  		go syslogForwarder(x, *stateDir)
  	}
-@@ -294,6 +337,17 @@ func main() {
+@@ -294,6 +350,17 @@ func main() {
  	var adoptReqs chan device.AdoptRequest
  	var liveInformURL atomic.Value // string: x.S.InformURL for the SSH goroutine
  	liveInformURL.Store(x.S.InformURL)
@@ -402,7 +415,7 @@ index 48a25e6..2609ed4 100644
  	var disc *discoverer
  	if *discoveryOn {
  		switch {
-@@ -305,6 +359,7 @@ func main() {
+@@ -305,6 +372,7 @@ func main() {
  			log.Printf("%v: discovery off", discovery.CheckFrom(*discoveryFrom))
  		default:
  			disc = newDiscoverer(*discoveryFrom, lanAddr("br-lan", snap.IP, snap.Netmask), x.S.Adopted)
@@ -410,7 +423,7 @@ index 48a25e6..2609ed4 100644
  		}
  	}
  	if *sshListen != "" {
-@@ -381,6 +436,7 @@ func main() {
+@@ -381,6 +449,7 @@ func main() {
  	}
  	if ap != nil && *apply {
  		loadACS(filepath.Join(*stateDir, "auto_channel.json"))
@@ -418,7 +431,7 @@ index 48a25e6..2609ed4 100644
  	}
  	if ap != nil {
  		if _, err := os.Stat(filepath.Join(*stateDir, "system_cfg.txt")); err == nil {
-@@ -408,9 +464,12 @@ func main() {
+@@ -408,9 +477,12 @@ func main() {
  	lastFT := time.Now()
  	for {
  		cfgBefore := x.S.CfgVersion
@@ -431,7 +444,7 @@ index 48a25e6..2609ed4 100644
  		if ap != nil && time.Since(lastFT) >= 15*time.Second {
  			lastFT = time.Now()
  			if updateFTPeers(scans.siblingFT()) {
-@@ -429,8 +488,22 @@ func main() {
+@@ -429,8 +501,22 @@ func main() {
  				syncAP(ap, filepath.Join(*stateDir, "system_cfg.txt"), *apply, api, base, x.S.InformURL, x.S.Blocked)
  			}
  		}
@@ -455,7 +468,7 @@ index 48a25e6..2609ed4 100644
  		}
  		if ap != nil {
  			for _, a := range next.Actions {
-@@ -458,10 +531,11 @@ func main() {
+@@ -458,10 +544,11 @@ func main() {
  			return
  		}
  		switch {
@@ -468,7 +481,7 @@ index 48a25e6..2609ed4 100644
  			if *maxErrors > 0 && errs >= *maxErrors {
  				log.Printf("STOP: %d bad answers in a row", errs)
  				return
-@@ -531,7 +605,12 @@ func main() {
+@@ -531,7 +618,12 @@ func main() {
  				log.Printf("%d bad answer(s) in a row: next inform in %s", errs, wait)
  			}
  		}
@@ -481,7 +494,7 @@ index 48a25e6..2609ed4 100644
  		case <-stop:
  			log.Printf("stopped by signal")
  			x.Unhandled.Flush()
-@@ -540,6 +619,7 @@ func main() {
+@@ -540,6 +632,7 @@ func main() {
  			o := x.ApplyAdopt(r)
  			liveInformURL.Store(x.S.InformURL)
  			disc.observe(x.S.Adopted)
@@ -489,7 +502,7 @@ index 48a25e6..2609ed4 100644
  			for _, e := range o.Events {
  				log.Print(e)
  			}
-@@ -547,6 +627,12 @@ func main() {
+@@ -547,6 +640,12 @@ func main() {
  				log.Printf("saving state: %v", err)
  			}
  			time.Sleep(time.Second) // let the console finish its SSH job first
@@ -502,7 +515,7 @@ index 48a25e6..2609ed4 100644
  		case <-time.After(wait):
  		}
  	}
-@@ -580,6 +666,9 @@ func checkClock(ap *openwrt.Client, g *openwrt.ClockGuard, server time.Time) {
+@@ -580,6 +679,9 @@ func checkClock(ap *openwrt.Client, g *openwrt.ClockGuard, server time.Time) {
  // informOnce sends one inform and handles the answer. ok=false counts
  // toward the error limit.
  func informOnce(x *device.Session, c *http.Client, statePath string) (device.Outcome, bool) {
@@ -512,7 +525,7 @@ index 48a25e6..2609ed4 100644
  	js, err := x.Payload(time.Now())
  	if err != nil {
  		log.Printf("payload: %v", err)
-@@ -610,6 +699,11 @@ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Out
+@@ -610,6 +712,11 @@ func informOnce(x *device.Session, c *http.Client, statePath string) (device.Out
  		return device.Outcome{}, false
  	default:
  		log.Printf("HTTP %d (%d bytes)", resp.StatusCode, len(body))
@@ -524,7 +537,7 @@ index 48a25e6..2609ed4 100644
  		return device.Outcome{}, false
  	}
  
-@@ -701,6 +795,14 @@ func reachable(informURL string) error {
+@@ -701,6 +808,14 @@ func reachable(informURL string) error {
  	return c.Close()
  }
  
@@ -539,7 +552,7 @@ index 48a25e6..2609ed4 100644
  // sameAddr: a and b are one address, whatever their spelling.
  func sameAddr(a, b string) bool {
  	x, err1 := netip.ParseAddr(a)
-@@ -749,6 +851,24 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
+@@ -749,6 +864,24 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
  	aclsSynced = true
  }
  
@@ -564,7 +577,7 @@ index 48a25e6..2609ed4 100644
  // syncAP plans the UCI changes the controller's system_cfg implies for the
  // AP and, when apply is set, applies them with an automatic rollback that is
  // cancelled only if the radios come back, the controller can still be
-@@ -833,7 +953,8 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -833,7 +966,8 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	// DFS CAC) gets up to 2.5 minutes more, leaving headroom before the
  	// 5-minute rollback.
  	ok, why := waitWifiHealth(ap.WifiHealth, time.Sleep)
@@ -574,7 +587,7 @@ index 48a25e6..2609ed4 100644
  		// The radios say nothing about the wired side: a change to the
  		// address (static to DHCP on a network without a DHCP server) can
  		// leave the AP with healthy radios and no way to the controller.
-@@ -842,11 +963,10 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -842,11 +976,10 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  			time.Sleep(10 * time.Second)
  			err = reachable(informURL)
  		}
@@ -590,7 +603,7 @@ index 48a25e6..2609ed4 100644
  		}
  	}
  	if ok && api != nil {
-@@ -871,6 +991,20 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -871,6 +1004,20 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  		}
  		time.Sleep(10 * time.Second) // the rollback's wifi restarts BSSes
  		syncACLs(ap, r, blocked)
@@ -611,7 +624,7 @@ index 48a25e6..2609ed4 100644
  		if again {
  			acsRetry = true
  			defer func() { acsRetry = false }()
-@@ -883,6 +1017,7 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -883,6 +1030,7 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  		return
  	}
  	log.Printf("apply %s: confirmed (%s)", id, why)
@@ -619,7 +632,7 @@ index 48a25e6..2609ed4 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -934,9 +1069,12 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -934,9 +1082,12 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  		return translate.Result{}, fmt.Errorf("reading the AP's uci: %w", err)
  	}
  	f := ap.Features()
@@ -632,7 +645,7 @@ index 48a25e6..2609ed4 100644
  	f.APAddr = apHost
  	f.UplinkPort = uplinkPort
  	f.Force11k = force11k
-@@ -977,6 +1115,13 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
+@@ -977,6 +1128,13 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
  		return
  	}
  	switch a {
@@ -646,7 +659,7 @@ index 48a25e6..2609ed4 100644
  	case "scan", "spectrum-scan":
  		log.Printf("SCAN: %s requested by the controller (radios leave their channel for a few seconds)", a)
  		scans.start(ap, true, a == "spectrum-scan")
-@@ -1290,8 +1435,12 @@ func shapeReconcile(ap *openwrt.Client, s *openwrt.Snapshot) {
+@@ -1290,8 +1448,12 @@ func shapeReconcile(ap *openwrt.Client, s *openwrt.Snapshot) {
  	}
  }
  
@@ -661,7 +674,7 @@ index 48a25e6..2609ed4 100644
  
  // syncMesh gives the AP-side watcher the site's mesh SSID/PSK (system_cfg
  // mesh.essid + the vwire VAP's aaa.N.wpa.psk) and the 5 GHz radio.
-@@ -1310,6 +1459,17 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1310,6 +1472,17 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			psk = cfg[strings.TrimSuffix(k, "ssid")+"wpa.psk"]
  		}
  	}
@@ -679,7 +692,7 @@ index 48a25e6..2609ed4 100644
  	radio := ""
  	if out, err := ap.Run("uci show wireless"); err == nil {
  		u := translate.ParseUCI(string(out))
-@@ -1324,7 +1484,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1324,7 +1497,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  	on := meshUplink && cfg["mesh.status"] == "enabled" && ssid != "" && psk != "" && radio != ""
  	// Mesh Parent in the UniFi (device mesh_uplink_1/2 -> mesh.serial1/2)
  	accept := openwrt.MeshAccept(cfg["mesh.serial1"], cfg["mesh.serial2"])
@@ -688,7 +701,7 @@ index 48a25e6..2609ed4 100644
  		log.Printf("MESH FAILED: %v", err)
  		return
  	}
-@@ -1333,7 +1493,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1333,7 +1506,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
  		}
@@ -697,7 +710,7 @@ index 48a25e6..2609ed4 100644
  	}
  }
  
-@@ -1496,17 +1656,34 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+@@ -1496,17 +1669,34 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
  
  // Status LED (UniFi AP behaviour, docs/internals.md).
  var (
@@ -735,7 +748,7 @@ index 48a25e6..2609ed4 100644
  		s := openwrt.LEDWhite
  		s.Blink = openwrt.Flash
  		return s
-@@ -1540,6 +1717,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1540,6 +1730,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  	return s
  }
  
@@ -2272,10 +2285,10 @@ index d34f719..1873d0c 100644
  
 diff --git a/internal/models/beacon.go b/internal/models/beacon.go
 new file mode 100644
-index 0000000..5d9ecfa
+index 0000000..0f53e20
 --- /dev/null
 +++ b/internal/models/beacon.go
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,67 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package models
@@ -2330,6 +2343,18 @@ index 0000000..5d9ecfa
 +	}
 +	body := fmt.Sprintf("00156d000101%02x0102%02x%02x%s", flags, id&0xff, id>>8, tail)
 +	return fmt.Sprintf("dd%02x%s", len(body)/2, body)
++}
++
++// Named is the name of a model by its number, "" when unknown.
++func Named(id int) string {
++	for code, n := range sysID {
++		if int(n) == id && id != 0 {
++			if m, ok := Lookup(code); ok {
++				return strings.TrimPrefix(strings.Replace(m.Display, "AP-", "", 1), "UniFi ")
++			}
++		}
++	}
++	return ""
 +}
 diff --git a/internal/models/beacon_test.go b/internal/models/beacon_test.go
 new file mode 100644
@@ -2725,10 +2750,10 @@ index 0eb446d..d9f2daf 100644
 +}
 diff --git a/internal/openwrt/mark.go b/internal/openwrt/mark.go
 new file mode 100644
-index 0000000..e68b84c
+index 0000000..349dd41
 --- /dev/null
 +++ b/internal/openwrt/mark.go
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,271 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -2906,6 +2931,22 @@ index 0000000..e68b84c
 +// scanElements asks the kernel for the information elements of every BSS an
 +// interface has heard lately (nl80211, NL80211_CMD_GET_SCAN), by BSSID.
 +func scanElements(iface string) (map[string][][]byte, error) {
++	all, err := scanEntries(iface)
++	res := map[string][][]byte{}
++	for _, e := range all {
++		res[e.id] = append(res[e.id], e.ies...)
++	}
++	return res, err
++}
++
++// scanEntry is one result; an address can have more, as when a network was
++// hidden before, or its sender gave the address to another network.
++type scanEntry struct {
++	id  string
++	ies [][]byte
++}
++
++func scanEntries(iface string) ([]scanEntry, error) {
 +	ifi, err := net.InterfaceByName(iface)
 +	if err != nil {
 +		return nil, err
@@ -2934,7 +2975,7 @@ index 0000000..e68b84c
 +	}
 +	idx := make([]byte, 4)
 +	nle.PutUint32(idx, uint32(ifi.Index))
-+	res := map[string][][]byte{}
++	var res []scanEntry
 +	err = genl(fd, family, syscall.NLM_F_DUMP, getScan, nlAttr(attrIfindex, idx), func(a []byte) {
 +		nlAttrs(a, func(t uint16, v []byte) {
 +			if t != attrBSS {
@@ -2949,7 +2990,7 @@ index 0000000..e68b84c
 +					ies = append(ies, append([]byte(nil), v...))
 +				}
 +			})
-+			res[id] = append(res[id], ies...)
++			res = append(res, scanEntry{id, ies})
 +		})
 +	})
 +	return res, err
@@ -3034,7 +3075,7 @@ index 0000000..baabd9f
 +	}
 +}
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 6d86732..e4f0bbb 100644
+index 6d86732..8e6b677 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -13,15 +13,42 @@ import (
@@ -3145,7 +3186,7 @@ index 6d86732..e4f0bbb 100644
  	uci batch <<UCI
  set wireless.$STA=wifi-iface
  set wireless.$STA.device='$MESH_RADIO'
-@@ -51,8 +134,203 @@ UCI
+@@ -51,8 +134,236 @@ UCI
  	# Mesh Parent (mesh.serial1/2): accept only the chosen parents' BSSIDs
  	for a in $MESH_ACCEPT; do uci add_list wireless.$STA.bssid_whitelist="$a"; done
  	uci commit wireless; wifi reload
@@ -3205,7 +3246,7 @@ index 6d86732..e4f0bbb 100644
 +first() { # open, shut: the first socket, now
 +	[ -n "$SW" ] || return 0
 +	[ "$1" = open ] && [ -z "$NONFT" ] && wake && chip "$CPU $IN $OUT" || chip "$CPU $OUT"
- }
++}
 +atstart() { # the same for the next start of the AP
 +	[ -n "$SW" ] && [ "$(uci -q get network.@switch_vlan[0].ports)" = "$1" ] || return 1
 +	uci set network.@switch_vlan[0].ports="$2"; uci commit network
@@ -3219,7 +3260,7 @@ index 6d86732..e4f0bbb 100644
 +	chain i { type filter hook prerouting priority -300; iifname @sta ether type != 0x888e drop; }
 +	chain f { type filter hook forward priority 0; oifname @sta drop; }
 +	chain o { type filter hook output priority 0; oifname @sta ether type != 0x888e drop; }
-+}
+ }
 +NFT
 +}
 +# the router answers, though the air and the first socket are shut: the switch has a way of its own
@@ -3239,12 +3280,13 @@ index 6d86732..e4f0bbb 100644
 +STATE=/var/run/unifi-bridge
 +TRY=$STATE-try
 +tell() {
++	[ "$(tail -n 1 $STATE.log 2>/dev/null | cut -d ' ' -f 2-)" != "$1" ] || return 0
 +	echo "$(date +%s) $1" >> $STATE.log
 +	[ "$(wc -l < $STATE.log)" -le 40 ] || { tail -n 20 $STATE.log > $STATE.tmp; mv $STATE.tmp $STATE.log; }
 +	logger -t unifi-mesh "bridge: $1"
 +}
 +way() {
-+	WAY=$1 REACH=
++	WAY=$1 REACH= turn=40   # in 20 s: which access points are on the cable
 +	relearn
 +	echo "$1" > $STATE
 +	tell "$2"
@@ -3256,6 +3298,31 @@ index 6d86732..e4f0bbb 100644
 +	REACH=$r
 +	echo "$WAY $r" > $STATE
 +	[ $r = yes ] && tell "The router answers over port 1." || tell "The router does not answer over port 1."
++}
++# Whom to connect to: uow knows the UniFi APs by their beacons, and the router among them. A hidden mesh is
++# asked for on its own channel too. Every 10 s while it looks, and each minute while it does not have to.
++PICK= CHOSEN= turn=0
++pick() { # linked or not
++	local out i c="$(uci -q get unifi-openwrt.main.parent)"
++	turn=$((turn + 1))
++	if [ "$c" = "$CHOSEN" ] && [ -n "$PICK" ]; then
++		[ $1 = 1 ] && [ $((turn % 60)) != 0 ] && return
++		[ $((turn % 10)) != 0 ] && return
++	fi
++	i=$(ls /sys/class/net | grep 'sta0$' | head -n 1)
++	out=$(uow -parent "${i:--}" "$MESH_SSID" 1 "$WAY" $1 $MESH_ACCEPT 2>/dev/null) || return
++	[ "$c" = "$CHOSEN" ] || need=3
++	CHOSEN=$c PICK=$(echo "$out" | sed -n 1p) out=$(echo "$out" | sed -n 2p)
++	[ -z "$out" ] || ubus call "wpa_supplicant.$i" control "{\"command\":\"SCAN freq=$out\"}" >/dev/null 2>&1
++}
++# The parent hangs on the switch behind this bridge: over the air that would be a circle.
++# To look costs a quarter of a minute without data, so the same one is not looked at again for five minutes.
++BAR=
++to() { iw dev "$(ls /sys/class/net | grep 'sta0$' | head -n 1)" link 2>/dev/null | sed -n 's/^Connected to \([0-9a-f:]*\).*/\1/p'; }
++barred() { [ -n "$BAR" ] && [ $since -lt 300 ] && [ "$(to)" = "$BAR" ]; }
++circle() {
++	uow -circle "$(ls /sys/class/net | grep 'sta0$' | head -n 1)" || { BAR=; return 1; }
++	BAR=$(to)
 +}
 +asked() { # the uplink is as the UniFi wants it
 +	[ "$(uci -q get wireless.$STA.ssid)|$(uci -q get wireless.$STA.key)|$(uci -q get wireless.$STA.device)|$(uci -q get wireless.$STA.bssid_whitelist)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_ACCEPT" ]
@@ -3274,6 +3341,9 @@ index 6d86732..e4f0bbb 100644
 +		if [ -s "$C" ]; then
 +			MESH_ACCEPT=
 +			. "$C"
++			n1=0; meshing && linked && n1=1
++			pick $n1
++			[ -z "$PICK" ] || MESH_ACCEPT=$PICK
 +			asked || join "bridge"
 +		else
 +			meshing && drop "meshing off"
@@ -3321,10 +3391,14 @@ index 6d86732..e4f0bbb 100644
 +			fi
 +			[ $hold -gt 0 ] && hold=$((hold - 1))
 +			[ $hold = 0 ] && rm -f $TRY
-+			if [ $up -ge $need ] && [ $hold = 0 ]; then
++			if [ $up -ge $need ] && [ $hold = 0 ] && ! barred; then
 +				first shut
 +				n=0 since=0
 +				if otherway; then way other "The router already answers over the cable of the switch. The mesh waits, or there would be a loop."
++				elif circle; then
++					up=0 PICK=
++					tell "That access point hangs on the switch of this one. The mesh of it leads nowhere, and is not used."
++					[ $WAY = cable ] && first open
 +				else air open; way air "All data goes over the mesh."; rest; fi
 +			elif [ $WAY = seek ] && [ $down -ge 5 ] && { [ -n "$(router)" ] || [ $down -ge 15 ]; }; then
 +				spare "No mesh found yet."
@@ -3350,7 +3424,7 @@ index 6d86732..e4f0bbb 100644
  meshing && wired && drop "wired uplink back"
  lost=0
  down=0
-@@ -62,17 +340,24 @@ while :; do
+@@ -62,17 +373,29 @@ while :; do
  	if [ ! -s "$C" ]; then
  		lost=0 down=0 wait=60
  		meshing && drop "meshing off"
@@ -3364,6 +3438,9 @@ index 6d86732..e4f0bbb 100644
 -	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_ACCEPT (written by the daemon; re-read each loop)
 +	MESH_ACCEPT= MESH_SERVE= MESH_IE=
 +	. "$C"   # MESH_SSID MESH_PSK MESH_RADIO MESH_IE MESH_ACCEPT MESH_SERVE (written by the daemon; re-read each loop)
++	# chosen on the page of this AP: as uow does it from the UniFi's choice (MeshAccept)
++	to=$(uci -q get unifi-openwrt.main.parent)
++	[ ${#to} != 17 ] || MESH_ACCEPT="00:${to:3:11}:00/00:ff:ff:ff:ff:00"
  	if wired; then
  		lost=0 down=0 wait=60
  		meshing && drop "wired uplink back"
@@ -3373,11 +3450,13 @@ index 6d86732..e4f0bbb 100644
  		[ $lost -ge 20 ] && ! meshing && join
 +		up=0
 +		meshing && linked && up=1
++		meshing && [ "$(uci -q get wireless.$STA.bssid_whitelist)" != "$MESH_ACCEPT" ] && join "another parent"
++		[ $((lost % (up ? 60 : 15))) != 0 ] || uow -parent "$(ls /sys/class/net | grep 'sta0$' | head -n 1 | grep . || echo -)" "$MESH_SSID" 0 - $up $MESH_ACCEPT >/dev/null 2>&1
 +		offer $up
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
  		# the AP waiting for the uplink, the uplink's scans return nothing, and
-@@ -82,7 +367,7 @@ while :; do
+@@ -82,7 +405,7 @@ while :; do
  		# every 80 s for as long as it lasts. So each failed try doubles the
  		# wait, up to 10 minutes; an uplink that associates, a cable or
  		# meshing switched off start it at 60 s again.
@@ -3386,7 +3465,7 @@ index 6d86732..e4f0bbb 100644
  			down=$((down + 1))
  			if [ $down -ge $wait ]; then
  				drop "not associated for $wait s"
-@@ -121,10 +406,12 @@ func MeshAccept(serials ...string) []string {
+@@ -121,10 +444,12 @@ func MeshAccept(serials ...string) []string {
  
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
@@ -3402,7 +3481,7 @@ index 6d86732..e4f0bbb 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -132,10 +419,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
+@@ -132,10 +457,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
  			return fmt.Errorf("mesh ssid/psk with characters this AP will not put in a config")
  		}
  	}
@@ -3417,7 +3496,7 @@ index 6d86732..e4f0bbb 100644
  	script := `set -e
  mkdir -p /etc/unifi-openwrt
  umask 077
-@@ -145,11 +435,15 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
+@@ -145,11 +473,15 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
  cat > /etc/unifi-openwrt/mesh.sh.new <<'SCRIPT'
  ` + meshScript + `SCRIPT
  chmod 755 /etc/unifi-openwrt/mesh.sh.new
@@ -3436,10 +3515,10 @@ index 6d86732..e4f0bbb 100644
  	out, err := cl.RunStdin("sh -c "+shQuote(script), []byte(conf))
 diff --git a/internal/openwrt/meshsim_test.go b/internal/openwrt/meshsim_test.go
 new file mode 100644
-index 0000000..675577f
+index 0000000..8f9ddd4
 --- /dev/null
 +++ b/internal/openwrt/meshsim_test.go
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,116 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -3476,6 +3555,7 @@ index 0000000..675577f
 +	[ "$1" = -q ] && shift
 +	case "$1 $2" in
 +	"get wireless.unifi_mesh"|"get wireless.unifi_meshap") [ -e "$D/s_${2#wireless.}" ] && echo wifi-iface ;;
++	"get wireless.unifi_mesh."*) sed -n "s/^add_list $2='\(.*\)'$/\1/p" "$D/s_unifi_mesh" 2>/dev/null ;;
 +	"get wireless.unifi_meshap."*) sed -n "s/^set $2='\(.*\)'$/\1/p" "$D/s_unifi_meshap" 2>/dev/null ;;
 +	"delete wireless."*) s=${2#wireless.}; [ -e "$D/s_$s" ] && { rm "$D/s_$s"; echo "$T -$s" >> "$D/log"; } ;;
 +	batch*) cat > "$D/b"; s=$(sed -n 's/^set wireless\.\([a-z_]*\)=wifi-iface$/\1/p' "$D/b"); mv "$D/b" "$D/s_$s"; echo "$T +$s" >> "$D/log" ;;
@@ -3553,6 +3633,589 @@ index 0000000..675577f
 +		if !strings.Contains("\n"+string(ups), "\n"+l) {
 +			t.Errorf("uplink state: no %q", l)
 +		}
++	}
++}
+diff --git a/internal/openwrt/parent.go b/internal/openwrt/parent.go
+new file mode 100644
+index 0000000..b06f924
+--- /dev/null
++++ b/internal/openwrt/parent.go
+@@ -0,0 +1,426 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package openwrt
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"net"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"regexp"
++	"slices"
++	"strconv"
++	"strings"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/models"
++)
++
++// Which mesh parent this AP goes to. UniFi APs know each other by an element in
++// their beacons (UniFiMark), also when the name of the mesh is hidden; so does
++// this one. For a wireless bridge the parent is the router, unless another one is
++// chosen on the page or in the UniFi. Another access point may well hang on
++// the switch behind this bridge: that one leads nowhere, or round in a circle.
++
++// Parent is an access point that offers the mesh of this site.
++type Parent struct {
++	MAC     string   `json:"mac"` // its own, not the BSSID
++	Name    string   `json:"name"`
++	Router  bool     `json:"router"`
++	Behind  bool     `json:"behind"` // it hangs on the cable of this one
++	Hidden  bool     `json:"hidden"` // known by its element only: the name has not been heard
++	Signal  int      `json:"signal"`
++	Channel int      `json:"channel"`
++	Seen    int64    `json:"seen"`
++	BSSIDs  []string `json:"bssids"`
++}
++
++// Parents is what the search has found, for the page and for the next search.
++type Parents struct {
++	List    []Parent `json:"list"`
++	WiFi    *Parent  `json:"wifi"`    // the router's other networks on 5 GHz, at their strongest
++	Refused string   `json:"refused"` // why a try to connect failed, just now
++	Without int64    `json:"without"` // since when the mesh of the router has not been heard
++	Also    []string `json:"also"`    // others that are good enough by now
++}
++
++const (
++	ParentsFile = "/var/run/unifi-parents.json"
++	behindFile  = "/etc/unifi-openwrt/behind"
++	routerFile  = "/etc/unifi-openwrt/router"
++	nobody      = "02:00:00:00:00:00" // a BSSID that no one has: an empty list would mean anyone
++	patience    = 60                  // seconds without the router before another one will do
++)
++
++// Near: two addresses of one device. A Wi-Fi network has the device's own
++// address with the "local" bit set, or one a little further.
++func Near(a, b string) bool {
++	x, err1 := net.ParseMAC(a)
++	y, err2 := net.ParseMAC(b)
++	if err1 != nil || err2 != nil || len(x) != 6 || len(y) != 6 || x[0]&^2 != y[0]&^2 {
++		return false
++	}
++	n := func(m net.HardwareAddr) (v int64) {
++		for _, c := range m[1:] {
++			v = v<<8 | int64(c)
++		}
++		return
++	}
++	d := n(x) - n(y)
++	return d > -16 && d < 16
++}
++
++// update takes in what a scan heard.
++func (p *Parents) update(bss []BSS, ssid, router string, behind []string, now int64) {
++	p.WiFi = nil
++	fresh := map[string]bool{}
++	for _, b := range bss {
++		if b.Channel < 30 || b.Signal == 0 || b.AgeMs > 30000 {
++			continue
++		}
++		id := strings.ToLower(b.BSSID)
++		mac := b.Mark.MAC
++		if mac == "" {
++			mac = id
++		}
++		ours := router != "" && (Near(mac, router) || Near(id, router))
++		named := ssid != "" && b.SSID == ssid
++		if !named && !(ours && b.Mark.Flags&markVwire != 0) {
++			if ours && (p.WiFi == nil || b.Signal > p.WiFi.Signal) {
++				p.WiFi = &Parent{MAC: mac, Router: true, Signal: b.Signal, Channel: b.Channel}
++			}
++			continue
++		}
++		i := slices.IndexFunc(p.List, func(x Parent) bool { return x.MAC == mac })
++		if i < 0 {
++			i = len(p.List)
++			p.List = append(p.List, Parent{MAC: mac})
++		}
++		x := &p.List[i]
++		if !fresh[mac] {
++			fresh[mac], x.Signal, x.Hidden, x.Seen = true, -999, true, 0
++		}
++		if n := models.Named(b.Mark.SysID); n != "" {
++			x.Name = n
++		}
++		if b.Signal > x.Signal {
++			x.Signal, x.Channel = b.Signal, b.Channel
++		}
++		x.Hidden = x.Hidden && !named
++		x.Seen = max(x.Seen, now-int64(b.AgeMs/1000))
++		if !slices.Contains(x.BSSIDs, id) {
++			x.BSSIDs = append(x.BSSIDs, id)
++			x.BSSIDs = x.BSSIDs[max(0, len(x.BSSIDs)-4):]
++		}
++	}
++	p.List = slices.DeleteFunc(p.List, func(x Parent) bool { return now-x.Seen > 86400 || x.Seen > now+60 })
++	for i := range p.List {
++		x := &p.List[i]
++		x.Router = router != "" && (Near(x.MAC, router) || slices.ContainsFunc(x.BSSIDs, func(b string) bool { return Near(b, router) }))
++		x.Behind = !x.Router && slices.ContainsFunc(behind, func(b string) bool { return Near(b, x.MAC) })
++	}
++	slices.SortStableFunc(p.List, func(a, b Parent) int {
++		if a.Router != b.Router {
++			if a.Router {
++				return -1
++			}
++			return 1
++		}
++		return b.Signal - a.Signal
++	})
++}
++
++// accept: the BSSIDs that wpa_supplicant may connect to. chosen: on the page;
++// unifi: the Mesh Parent of the UniFi (MeshAccept).
++func (p *Parents) accept(chosen string, unifi []string, router string, linked bool, now int64) []string {
++	var out []string
++	add := func(mac string) {
++		for _, a := range MeshAccept(mac) {
++			if !slices.Contains(out, a) {
++				out = append(out, a)
++			}
++		}
++		for _, x := range p.List {
++			if x.MAC != mac && !(mac == router && x.Router) {
++				continue
++			}
++			for _, b := range x.BSSIDs {
++				if !slices.ContainsFunc(out, func(a string) bool { return covers(a, b) }) {
++					out = append(out, b)
++				}
++			}
++		}
++	}
++	if chosen != "" {
++		if add(chosen); len(out) > 0 {
++			return out
++		}
++	}
++	if len(unifi) > 0 {
++		return unifi
++	}
++	heard := slices.ContainsFunc(p.List, func(x Parent) bool { return x.Router && now-x.Seen < 30 })
++	switch {
++	case linked:
++		p.Without = 0
++	case heard:
++		p.Without, p.Also = 0, nil
++	case p.Without == 0 || p.Without > now:
++		p.Without = now
++	case now-p.Without >= patience:
++		for _, x := range p.List {
++			if !x.Router && !x.Behind && now-x.Seen < 30 && !slices.Contains(p.Also, x.MAC) {
++				p.Also = append(p.Also, x.MAC)
++			}
++		}
++	}
++	p.Also = slices.DeleteFunc(p.Also, func(m string) bool {
++		return slices.ContainsFunc(p.List, func(x Parent) bool { return x.MAC == m && x.Behind })
++	})
++	if router != "" {
++		add(router)
++	}
++	for _, m := range p.Also {
++		add(m)
++	}
++	if len(out) == 0 {
++		out = []string{nobody}
++	}
++	return out
++}
++
++// covers: does an address with a mask (MeshAccept) take in this one?
++func covers(accept, mac string) bool {
++	a, mask, ok := strings.Cut(accept, "/")
++	if !ok {
++		return a == mac
++	}
++	x, _ := net.ParseMAC(a)
++	m, _ := net.ParseMAC(mask)
++	y, _ := net.ParseMAC(mac)
++	if len(x) != 6 || len(m) != 6 || len(y) != 6 {
++		return false
++	}
++	for i := range x {
++		if x[i]&m[i] != y[i]&m[i] {
++			return false
++		}
++	}
++	return true
++}
++
++// probe: the channel where it is worth asking for the name, in MHz. Between two
++// rounds along all channels that finds a hidden mesh sooner.
++func (p *Parents) probe(now int64) int {
++	for _, x := range p.List {
++		if x.Router && now-x.Seen < 30 {
++			if x.Hidden {
++				return 5000 + 5*x.Channel
++			}
++			return 0
++		}
++	}
++	if p.WiFi != nil {
++		return 5000 + 5*p.WiFi.Channel
++	}
++	return 0
++}
++
++// onCable: the addresses that the bridge knows on its cables.
++func onCable(root string) (macs []string) {
++	air := map[int]bool{}
++	ports, _ := filepath.Glob(root + "/sys/class/net/br-lan/brif/*")
++	for _, f := range ports {
++		b, _ := os.ReadFile(f + "/port_no")
++		n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 0, 32)
++		name := filepath.Base(f)
++		_, wifi := os.Stat(root + "/sys/class/net/" + name + "/phy80211")
++		if err != nil || wifi == nil || strings.HasPrefix(name, "phy") || strings.HasPrefix(name, "wlan") {
++			air[int(n)] = true
++		}
++	}
++	b, _ := os.ReadFile(root + "/sys/class/net/br-lan/brforward")
++	for ; len(b) >= 16; b = b[16:] { // struct __fdb_entry
++		if b[7] == 0 && !air[int(b[6])|int(b[12])<<8] {
++			macs = append(macs, net.HardwareAddr(b[:6]).String())
++		}
++	}
++	return macs
++}
++
++// routerMAC: of the gateway of this AP; the one of last time as long as it does not answer.
++func routerMAC() string {
++	old, _ := os.ReadFile(routerFile)
++	last := strings.TrimSpace(string(old))
++	ip, _ := exec.Command("ip", "-4", "route", "show", "default").Output()
++	m := regexp.MustCompile(` via ([0-9.]+)`).FindSubmatch(ip)
++	if m == nil {
++		return last
++	}
++	arp, _ := os.ReadFile("/proc/net/arp")
++	for _, l := range strings.Split(string(arp), "\n") {
++		if f := strings.Fields(l); len(f) > 3 && f[0] == string(m[1]) && f[2] != "0x0" && f[3] != "00:00:00:00:00:00" {
++			if f[3] != last {
++				save(routerFile, []byte(f[3]+"\n"))
++			}
++			return f[3]
++		}
++	}
++	return last
++}
++
++func save(name string, b []byte) {
++	if os.WriteFile(name+".new", b, 0o600) == nil {
++		os.Rename(name+".new", name)
++	}
++}
++
++func lines(name string) []string {
++	b, _ := os.ReadFile(name)
++	return strings.Fields(string(b))
++}
++
++func loadParents() (p Parents) {
++	b, _ := os.ReadFile(ParentsFile)
++	json.Unmarshal(b, &p)
++	return
++}
++
++func listen(iface string) []BSS {
++	out, err := exec.Command("iw", "dev", iface, "scan", "dump").Output()
++	if err != nil {
++		return nil
++	}
++	bss := ParseScan(string(out))
++	all, _ := scanEntries(iface)
++	for i := range bss { // both in the order of the kernel
++		n := slices.IndexFunc(all, func(e scanEntry) bool { return e.id == strings.ToLower(bss[i].BSSID) })
++		if n < 0 {
++			continue
++		}
++		// First what belongs to this name, then the beacon: if the address was a hidden network
++		// before, the kernel goes on showing the beacon of that one.
++		for _, e := range all[n].ies {
++			if m, ok := ParseMark(e); ok {
++				bss[i].Mark = m
++				break
++			}
++		}
++		all = slices.Delete(all, n, n+1)
++	}
++	return bss
++}
++
++var reEvent = regexp.MustCompile(`^.*?\[(\d+)\.\d+\].*?CTRL-EVENT-(CONNECTED|SSID-TEMP-DISABLED|ASSOC-REJECT|AUTH-REJECT)(.*)$`)
++
++// refusal is the last thing that wpa_supplicant said about a try to connect, if
++// that was in the last minutes: "key", or a word of its own, or nothing.
++func refusal(log []byte, now int64) (why string) {
++	for _, l := range bytes.Split(log, []byte("\n")) {
++		m := reEvent.FindSubmatch(l)
++		if m == nil {
++			continue
++		}
++		at, _ := strconv.ParseInt(string(m[1]), 10, 64)
++		switch {
++		case string(m[2]) == "CONNECTED" || now-at > 180:
++			why = ""
++		case bytes.Contains(m[3], []byte("reason=WRONG_KEY")):
++			why = "key"
++		case why != "key":
++			why = "other"
++		}
++	}
++	return
++}
++
++// SeekParent is what the watcher (mesh.sh) runs every few seconds:
++// <interface> <name of the mesh> <bridge 0|1> <way> <linked 0|1> [<accept of the UniFi>...].
++// It prints the BSSIDs to accept, and on a second line the channel to ask on.
++func SeekParent(a []string) error {
++	if len(a) < 5 {
++		return fmt.Errorf("too few arguments")
++	}
++	iface, ssid, bridge, way, linked, unifi := a[0], a[1], a[2] == "1", a[3], a[4] == "1", a[5:]
++	now, router, p := time.Now().Unix(), routerMAC(), loadParents()
++	behind := lines(behindFile)
++	if bridge && way == "air" { // now everything on the cable is behind this one
++		cable := onCable("")
++		n := slices.Clone(behind)
++		for _, x := range p.List {
++			if !x.Router && slices.ContainsFunc(cable, func(m string) bool { return Near(m, x.MAC) }) && !slices.Contains(n, x.MAC) {
++				n = append(n, x.MAC)
++			}
++		}
++		if len(n) != len(behind) {
++			behind = n[max(0, len(n)-20):]
++			save(behindFile, []byte(strings.Join(behind, "\n")+"\n"))
++		}
++	}
++	if !bridge {
++		behind = nil
++	}
++	var bss []BSS
++	if iface != "-" {
++		bss = listen(iface)
++	}
++	p.update(bss, ssid, router, behind, now)
++	p.Refused = ""
++	if !linked {
++		log, _ := exec.Command("logread", "-t", "-e", "CTRL-EVENT").Output()
++		p.Refused = refusal(log, now)
++	}
++	out, _ := exec.Command("uci", "-q", "get", "unifi-openwrt.main.parent").Output()
++	chosen := strings.ToLower(strings.TrimSpace(string(out)))
++	accept := MeshAccept(chosen)
++	if bridge {
++		accept = p.accept(chosen, unifi, router, linked, now)
++	} else if len(accept) == 0 {
++		accept = unifi
++	}
++	b, _ := json.Marshal(p)
++	save(ParentsFile, b)
++	fmt.Println(strings.Join(accept, " "))
++	if f := p.probe(now); f > 0 && !linked {
++		fmt.Println(f)
++	}
++	return nil
++}
++
++// Circle says whether the parent that the interface is connected to hangs on the
++// cable of this AP: then the air must stay shut. Its cable is asked for a while,
++// unless it is the router. The bridge has just forgotten all addresses.
++func Circle(iface string) bool {
++	out, _ := exec.Command("iw", "dev", iface, "link").Output()
++	m := regexp.MustCompile(`Connected to ([0-9a-f:]{17})`).FindSubmatch(out)
++	if m == nil {
++		return false
++	}
++	id, router := string(m[1]), routerMAC()
++	mac := id
++	for _, x := range loadParents().List {
++		if slices.Contains(x.BSSIDs, id) {
++			mac = x.MAC
++			if x.Router {
++				return false
++			}
++		}
++	}
++	if router != "" && Near(id, router) {
++		return false
++	}
++	for range 14 {
++		if slices.ContainsFunc(onCable(""), func(c string) bool { return Near(c, mac) }) {
++			if b := lines(behindFile); !slices.Contains(b, mac) {
++				b = append(b, mac)
++				save(behindFile, []byte(strings.Join(b[max(0, len(b)-20):], "\n")+"\n"))
++			}
++			return true
++		}
++		time.Sleep(time.Second)
++	}
++	return false
++}
+diff --git a/internal/openwrt/parent_test.go b/internal/openwrt/parent_test.go
+new file mode 100644
+index 0000000..e0fdc2d
+--- /dev/null
++++ b/internal/openwrt/parent_test.go
+@@ -0,0 +1,145 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package openwrt
++
++import (
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"testing"
++)
++
++const (
++	tRouter = "24:f5:a2:00:00:11" // the gateway half
++	tXG     = "24:f5:a2:00:00:10" // its access point half
++	tPro    = "f0:9f:c2:00:00:05"
++	tMesh   = "vwire-1"
++)
++
++func heardBSS(id, ssid string, ch, signal int, mark UniFiMark) BSS {
++	return BSS{BSSID: id, SSID: ssid, Channel: ch, Signal: signal, Mark: mark}
++}
++
++func TestParents(t *testing.T) {
++	xg, pro := UniFiMark{tXG, 0xe560, markVwire | markMeshV3}, UniFiMark{tPro, 0xe537, markVwire}
++	mask, proMask := "00:f5:a2:00:00:00/00:ff:ff:ff:ff:00", "00:9f:c2:00:00:00/00:ff:ff:ff:ff:00"
++	home := heardBSS("24:f5:a2:00:00:13", "Home", 36, -53, UniFiMark{tXG, 0xe560, 0})
++	hidden := heardBSS("26:f5:a2:00:00:13", "", 36, -53, xg)
++	shown := heardBSS("26:f5:a2:00:00:13", tMesh, 36, -53, xg)
++	other := heardBSS("f2:9f:c2:00:00:06", tMesh, 44, -40, pro)
++	stranger := heardBSS("f2:9f:c2:11:00:06", "", 44, -40, UniFiMark{"f0:9f:c2:11:00:05", 0xe537, markVwire})
++
++	var p Parents
++	accept := func(now int64, linked bool, chosen string, unifi ...string) string {
++		return strings.Join(p.accept(chosen, unifi, tRouter, linked, now), " ")
++	}
++
++	// only the router's Wi-Fi, no mesh in it: ask on that channel
++	p.update([]BSS{home, stranger}, tMesh, tRouter, nil, 1000)
++	if len(p.List) != 0 || p.WiFi == nil || p.WiFi.Signal != -53 || p.probe(1000) != 5180 || accept(1000, false, "") != mask {
++		t.Fatalf("%+v", p)
++	}
++	// hidden: known by its element
++	p.update([]BSS{home, hidden}, tMesh, tRouter, nil, 1010)
++	if len(p.List) != 1 || !p.List[0].Hidden || !p.List[0].Router || p.List[0].MAC != tXG || p.probe(1010) != 5180 || p.List[0].Name == "" {
++		t.Fatalf("%+v", p)
++	}
++	// another one is much stronger: the router still goes first, and is the only one
++	p.update([]BSS{other, home, shown}, tMesh, tRouter, nil, 1020)
++	if len(p.List) != 2 || !p.List[0].Router || p.List[0].Hidden || p.probe(1020) != 0 || accept(1020, false, "") != mask {
++		t.Fatalf("%+v", p)
++	}
++	// chosen on the page, or in the UniFi
++	if got := accept(1020, false, tPro); got != proMask {
++		t.Error(got)
++	}
++	if got := accept(1020, false, "", proMask); got != proMask {
++		t.Error(got)
++	}
++	if got := accept(1020, false, tXG, proMask); got != mask {
++		t.Error(got)
++	}
++	// the router's mesh is gone: another one will do after a minute, but not if it hangs on our cable
++	for now := int64(1060); now <= 1140; now += 10 {
++		p.update([]BSS{other, home}, tMesh, tRouter, []string{tPro}, now)
++		if got := accept(now, false, ""); got != mask {
++			t.Fatal(now, got)
++		}
++	}
++	p = Parents{}
++	for now := int64(1060); now <= 1140; now += 10 {
++		p.update([]BSS{other, home}, tMesh, tRouter, nil, now)
++		if got, want := accept(now, false, ""), now >= 1120; strings.Contains(got, proMask) != want {
++			t.Fatal(now, got)
++		}
++	}
++	// it stays while it is connected, and the router comes back to the front once heard
++	p.update(nil, tMesh, tRouter, nil, 1200)
++	if got := accept(1200, true, ""); got != mask+" "+proMask {
++		t.Error(got)
++	}
++	p.update([]BSS{shown, other}, tMesh, tRouter, nil, 1210)
++	if got := accept(1210, false, ""); got != mask {
++		t.Error(got)
++	}
++	// no idea who the router is: nobody, until a minute has gone by
++	p = Parents{}
++	p.update([]BSS{other}, tMesh, "", nil, 2000)
++	if got := strings.Join(p.accept("", nil, "", false, 2000), " "); got != nobody {
++		t.Error(got)
++	}
++	p.update([]BSS{other}, tMesh, "", nil, 2060)
++	if got := strings.Join(p.accept("", nil, "", false, 2060), " "); got != proMask {
++		t.Error(got)
++	}
++}
++
++func TestNear(t *testing.T) {
++	for _, c := range []struct {
++		a, b string
++		want bool
++	}{{"26:f5:a2:00:00:12", tRouter, true}, {"24:f5:a2:00:01:02", "26:f5:a2:00:00:fe", true}, {"24:f5:a3:00:00:11", tRouter, false}, {tPro, tRouter, false}, {"", "", false}} {
++		if Near(c.a, c.b) != c.want {
++			t.Error(c)
++		}
++	}
++	if !covers("00:f5:a2:00:00:00/00:ff:ff:ff:ff:00", "26:f5:a2:00:00:13") || covers("00:f5:a2:00:00:00/00:ff:ff:ff:ff:00", "26:f5:a2:00:01:13") {
++		t.Error("covers")
++	}
++}
++
++func TestRefusal(t *testing.T) {
++	key := "Sun Dec 27 15:00:00 2026 [1000.5] daemon.notice wpa_supplicant[1]: phy0-sta0: CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"x\" auth_failures=1 duration=10 reason=WRONG_KEY\n"
++	fail := "x [1002.1] wpa_supplicant: phy0-sta0: CTRL-EVENT-ASSOC-REJECT bssid=26:f5:a2:00:00:12 status_code=17\n"
++	ok := "x [1005.1] wpa_supplicant: phy0-sta0: CTRL-EVENT-CONNECTED - Connection to 26:f5:a2:00:00:12 completed\n"
++	for i, c := range []struct {
++		log, want string
++	}{{"", ""}, {key, "key"}, {key + fail, "key"}, {fail, "other"}, {key + ok, ""}} {
++		if got := refusal([]byte(c.log), 1010); got != c.want {
++			t.Error(i, got)
++		}
++	}
++	if got := refusal([]byte(key), 2000); got != "" {
++		t.Error(got)
++	}
++}
++
++func TestOnCable(t *testing.T) {
++	root := t.TempDir()
++	put := func(name string, b []byte) {
++		os.MkdirAll(filepath.Dir(root+name), 0o755)
++		if err := os.WriteFile(root+name, b, 0o644); err != nil {
++			t.Fatal(err)
++		}
++	}
++	put("/sys/class/net/br-lan/brif/eth0.1/port_no", []byte("0x1\n"))
++	put("/sys/class/net/br-lan/brif/phy0-sta0/port_no", []byte("0x2\n"))
++	e := func(last, port, local byte) []byte {
++		return []byte{0xf0, 0x9f, 0xc2, 0, 0, last, port, local, 0, 0, 0, 0, 0, 0, 0, 0}
++	}
++	put("/sys/class/net/br-lan/brforward", slices.Concat(e(5, 1, 0), e(6, 2, 0), e(7, 1, 1)))
++	if got := onCable(root); !slices.Equal(got, []string{tPro}) {
++		t.Error(got)
 +	}
 +}
 diff --git a/internal/openwrt/scan.go b/internal/openwrt/scan.go
@@ -5905,10 +6568,10 @@ index 0000000..3cdcae3
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..37f54cb
+index 0000000..e655e39
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,534 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -5940,6 +6603,7 @@ index 0000000..37f54cb
 +:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 +label.f{display:block;font-weight:600;font-size:13px;margin-top:14px}
 +input[type=text],input[type=password]{display:block;width:100%;margin-top:5px;font:inherit;font-size:15px;font-weight:400;color:var(--text);background:var(--field);border:1px solid transparent;border-radius:6px;padding:9px 11px}
++#way select{display:block;width:100%;max-width:460px;margin-top:5px;font:inherit;font-size:15px;font-weight:400;color:var(--text);background:var(--field);border:1px solid transparent;border-radius:6px;padding:9px 11px}#way label{display:block;margin:16px 0;font-weight:600;font-size:13px}#way select:focus{outline:0;border-color:var(--blue)}
 +input[type=text]:focus,input[type=password]:focus{outline:0;border-color:var(--blue);background:var(--card)}
 +.err{color:var(--bad);min-height:21px;margin-top:10px}
 +.err:empty{min-height:0;margin-top:0}
@@ -6097,6 +6761,7 @@ index 0000000..37f54cb
 +    <div class="card" id="way" hidden>
 +     <div class="line top"><div><h2 id="wtitle">Wireless bridge</h2><p class="soft" id="wnow"></p></div><button class="quiet" id="wtry" hidden>Try port 1</button></div>
 +     <ul class="ways" id="ways"></ul>
++     <label>Connect to<select id="parent"></select></label>
 +     <p class="err" id="werr" role="alert"></p>
 +     <details id="wlog"><summary>What happened</summary><dl id="wevents"></dl></details>
 +    </div>
@@ -6104,7 +6769,7 @@ index 0000000..37f54cb
 +     <div class="card"><h2>Details</h2><dl id="details"></dl></div>
 +     <div class="card"><h2>Ports</h2><dl id="ports"></dl></div>
 +    </div>
-+    <div class="card"><h2>Radios</h2><div class="scroll"><table><thead><tr><th>Band<th>Channel<th>Width<th>Power<th>Wi-Fi networks<th class="n">Clients</tr></thead><tbody id="radios"></tbody></table></div></div>
++    <div class="card"><h2>Radios</h2><div class="scroll"><table><thead><tr><th>Band<th>Channel<th>Width<th>Power<th>Wi-Fi networks<th class="n">Clients</tr></thead><tbody id="radios"></tbody></table></div><p class="soft" id="mesh"></p></div>
 +   </section>
 +
 +   <section id="firmware" hidden>
@@ -6274,16 +6939,21 @@ index 0000000..37f54cb
 + $('#wtitle').textContent=br.on?'Wireless bridge':'Mesh';$('#wnow').textContent=br.on?now:'This access point has no cable. It is on your network over the mesh.'
 + $('#wtry').hidden=!(br.on&&two&&br.way=='air')
 + const good=d=>d>=-60?'strong':d>=-70?'good':d>=-78?'weak':'very weak'
-+ const lost=h=>!h?'It searches all the time, and hears nothing of your router on 5 GHz. The Wi-Fi of the router or access point must be on, with Mesh Parent in UniFi.':h.mesh?'It hears the mesh at '+h.signal+' dBm, '+good(h.signal)+', on channel '+h.channel+', and tries to connect.':
-+  'It hears your router at '+h.signal+' dBm, '+good(h.signal)+', on channel '+h.channel+', but not its mesh. '+(h.channel>=52&&h.channel<=144?'A Linksys MR8300 with a version before 1.0.7 hides it on this channel: update the router.':'Turn on Mesh Parent for the router in UniFi.')
-+ const list=[['Mesh',l?(l.router?'Your router'+(s.gateway?', '+s.gateway:''):'Access point '+l.mac):'No mesh found',br.on?br.way=='air'?'In use':l?br.trying?'Waits':'Ready':'':'In use',
-+  l?['Signal '+l.signal+' dBm, '+good(l.signal),l.channel?'channel '+l.channel+(l.width?', '+l.width+' MHz':''):'',l.tx?'sends '+l.tx+' and receives '+l.rx+' Mbps':'',l.since?'connected for '+span(l.since):''].filter(x=>x).join(' · '):lost(br.heard)]]
++ const at=x=>' at '+x.signal+' dBm, '+good(x.signal)+', on channel '+x.channel,f=br.found||{},all=f.list||[],near=all.filter(x=>x.seen<45),who=x=>x.router?'your router':(x.name||'an access point')+' ('+x.mac+')',want=all.find(x=>x.mac==br.parent)
++ const lost=()=>{const x=br.parent?near.find(x=>x.mac==br.parent):near.find(x=>x.router)||near.find(x=>!x.behind),y=near.find(y=>y!=x)
++  if(x)return'It hears the mesh of '+who(x)+at(x)+', and tries to connect.'+(f.refused=='key'?' It is refused: the other side has another password for the mesh. Are both in the same UniFi site? Restart both.':f.refused?' It was refused just now, and tries again.':'')
++  return(br.parent?'It does not hear '+(want?who(want):br.parent)+', the one you chose. ':'')+(f.wifi&&!br.parent?'It hears the Wi-Fi of your router'+at(f.wifi)+', but no mesh in it. Is it a Linksys MR8300? Update it to 1.0.8 or later. Its own page then says, at Radios, whether its mesh is on. ':'')+(y?'It hears the mesh of '+who(y)+at(y)+(y.behind?', but that one hangs on your own switch, so it is not used.':'.'):f.wifi||br.parent?'':'It searches all the time, and hears nothing of your router on 5 GHz. The Wi-Fi of the router must be on, with Mesh Parent in UniFi.')}
++ const list=[['Mesh',l?(l.router?'Your router'+(s.gateway?', '+s.gateway:''):(l.name||'Access point')+', '+l.mac):'No mesh found',br.on?br.way=='air'?'In use':l?br.trying?'Waits':'Ready':'':'In use',
++  l?['Signal '+l.signal+' dBm, '+good(l.signal),l.channel?'channel '+l.channel+(l.width?', '+l.width+' MHz':''):'',l.tx?'sends '+l.tx+' and receives '+l.rx+' Mbps':'',l.since?'connected for '+span(l.since):''].filter(x=>x).join(' · '):lost()]]
 + if(br.on&&two){const [a,b]=jacks
 +  list.push(['Port 1',br.asleep?br.asleep=='up'?'Connected, asleep':'Nothing connected when it was last awake':a.up?'Connected, '+gbps(a):'Nothing connected',br.way=='cable'?'In use':a.up||br.asleep=='up'?'Reserve':'',
 +   br.way=='cable'&&br.reach=='no'?'The router does not answer here. Is the powerline adapter connected at the other end too?':br.way=='cable'&&br.reach=='yes'?'The router answers here.':'For the power and the powerline. It wakes up and takes over when the mesh is gone.'],
 +   ['Port 2',b.up?'Connected, '+gbps(b):'Nothing connected',b.up?'Your switch':'','Gives all networks (VLANs) to your switch.'])}
 + $('#ways').replaceChildren(...list.map(([n,v,u,more])=>{const li=el('li'),on=u=='In use'||u=='Your switch',o=el('span');o.className='dot'+(on?' ok':u?'':' bad')
 +  if(n!='Mesh'&&!u)o.className='dot';li.append(o,el('b',n),el('span',v),el('span',u,'use'),el('span',more,'soft'));return li}))
++ const sel=$('#parent'),opts=[['',"Automatic: your router's mesh"+(br.on?'':', or the best one')],...all.map(x=>[x.mac,(x.router?'Your router':x.name||'Access point')+', '+x.mac+(x.seen<45&&!l?', '+x.signal+' dBm':'')+(x.behind?' (on your own switch)':'')])]
++ if(br.parent&&!want)opts.push([br.parent,br.parent+' (not heard)'])
++ if(document.activeElement!=sel){sel.replaceChildren(...opts.map(([v,t])=>{const o=el('option',t);o.value=v;return o}));sel.value=br.parent||''}
 + const ev=br.on?br.events||[]:[];$('#wlog').hidden=!ev.length
 + rows($('#wevents'),ev.slice().reverse().map(x=>[new Date(x.time*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'}),x.text]))
 + $('#bgo').textContent=br.on?'Turn off':'Turn on';$('#btwo').hidden=!two
@@ -6294,6 +6964,7 @@ index 0000000..37f54cb
 +  const t=el('tr'),w=r.wlans||[]
 +  t.append(el('td',r.band),el('td',r.channel||'Off'),el('td',r.width?r.width+' MHz':''),el('td',r.power?r.power+' dBm':''),el('td',w.map(x=>x.ssid).join(', ')||'None'),el('td',w.reduce((n,x)=>n+x.clients,0),'n'))
 +  return t}))
++ $('#mesh').textContent=(m=>!m?'':'The mesh it offers: '+(!m.on?'off. UniFi turns it on: Wireless Meshing in the WiFi settings, and Mesh Parent in the settings of this device.':!m.air.length?'on in UniFi, but not on the air now. After a start that can take some minutes on a channel with radar.':'on the air on channel '+m.air.join(' and ')+'. '+(m.peers.length?'Connected: '+m.peers.map(p=>p.mac+' at '+p.signal+' dBm').join(', ')+'.':'None is connected.')))(s.mesh)
 + $('#build').textContent=s.build||'unknown'
 + const b=(s.board||'').split(',').pop().replace('-','')
 + $('#own').textContent=b+'-update.bin'
@@ -6320,6 +6991,12 @@ index 0000000..37f54cb
 + $('#werr').textContent=''
 + try{await api('bridge',{on:true,try:true})}catch(e){$('#werr').textContent=e.message}
 + setTimeout(status,3000)
++}
++$('#parent').onchange=async e=>{
++ const x=((st&&st.bridge&&st.bridge.found||{}).list||[]).find(x=>x.mac==e.target.value);$('#werr').textContent=''
++ if((!x||!x.behind||confirm('That access point hangs on your own switch, so it cannot lead to your router. Choose it anyway?'))&&confirm('Connect to this one? The mesh is gone for about half a minute.'))
++  try{await api('parent',{mac:e.target.value})}catch(e){$('#werr').textContent=e.message}
++ e.target.blur();status()
 +}
 +$('#bgo').onclick=async()=>{
 + const on=!(st&&st.bridge&&st.bridge.on),b=$('#bgo');$('#berr').textContent=''
@@ -6883,10 +7560,10 @@ index 0000000..edce1b6
 +}
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
 new file mode 100644
-index 0000000..075fb97
+index 0000000..4095fd5
 --- /dev/null
 +++ b/internal/webui/webui.go
-@@ -0,0 +1,1005 @@
+@@ -0,0 +1,1019 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package webui is the access point's own page: what it is doing, which
@@ -6917,6 +7594,7 @@ index 0000000..075fb97
 +	"path/filepath"
 +	"regexp"
 +	"runtime/debug"
++	"slices"
 +	"strconv"
 +	"strings"
 +	"sync"
@@ -7029,6 +7707,7 @@ index 0000000..075fb97
 +	mux.HandleFunc("GET /api/log", s.with(false, s.log))
 +	mux.HandleFunc("POST /api/controller", s.with(false, s.controller))
 +	mux.HandleFunc("POST /api/bridge", s.with(false, s.bridge))
++	mux.HandleFunc("POST /api/parent", s.with(false, s.parent))
 +	mux.HandleFunc("POST /api/firmware", s.with(false, s.firmware))
 +	mux.HandleFunc("POST /api/install", s.with(false, s.install))
 +	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
@@ -7355,6 +8034,9 @@ index 0000000..075fb97
 +		for _, p := range n.Ports {
 +			ports = append(ports, port{p.Name, p.Up, p.Speed})
 +		}
++		if m := s.mesh(n); m != nil {
++			out["mesh"] = m
++		}
 +		out["ip"], out["mac"], out["gateway"], out["uptime"], out["radios"], out["ports"] = n.IP, n.MAC, n.Gateway, n.Uptime, radios, ports
 +	}
 +	c := map[string]any{"auto": s.uci("unifi-openwrt.main.inform_url") == device.Auto}
@@ -7374,11 +8056,38 @@ index 0000000..075fb97
 +	answer(w, out)
 +}
 +
++// mesh is what this one offers to other access points: asked for by the UniFi, on
++// which channels it is on the air, and who is connected.
++func (s *Server) mesh(n *openwrt.Snapshot) map[string]any {
++	if s.uci("unifi-openwrt.main.bridge") == "1" {
++		return nil
++	}
++	type peer struct {
++		MAC    string `json:"mac"`
++		Signal int    `json:"signal"`
++	}
++	air, peers := []int{}, []peer{}
++	for _, r := range n.Radios {
++		for _, v := range r.VAPs {
++			if v.Mode != "Master" || !strings.HasPrefix(v.SSID, "vwire-") || r.Channel == 0 {
++				continue
++			}
++			air = append(air, r.Channel)
++			for _, c := range v.Stations {
++				peers = append(peers, peer{c.MAC, c.Signal})
++			}
++		}
++	}
++	on := slices.Contains(strings.Fields(s.read("/etc/unifi-openwrt/mesh.conf")), "MESH_SERVE=1")
++	return map[string]any{"on": on, "air": air, "peers": peers}
++}
++
 +// --- a wireless bridge for a switch (internal/openwrt/mesh.go) ------------------
 +
 +// bridgeLink is the wireless uplink: who is on the other side, and how well.
 +type bridgeLink struct {
 +	MAC     string `json:"mac"`
++	Name    string `json:"name"`
 +	Router  bool   `json:"router"` // the other side is the router itself
 +	Signal  int    `json:"signal"`
 +	Channel int    `json:"channel"`
@@ -7408,64 +8117,30 @@ index 0000000..075fb97
 +		}
 +	}
 +	out["events"] = events[max(0, len(events)-6):]
++	// what the search for a mesh found (openwrt.SeekParent), and who was chosen
++	var found openwrt.Parents
++	json.Unmarshal([]byte(s.read(openwrt.ParentsFile)), &found)
++	for i := range found.List { // how long ago
++		found.List[i].Seen = max(0, time.Now().Unix()-found.List[i].Seen)
++	}
++	out["found"], out["parent"] = found, strings.ToLower(s.uci("unifi-openwrt.main.parent"))
 +	up, _ := filepath.Glob(s.path("/sys/class/net/*-sta0"))
 +	for _, f := range up {
 +		i := filepath.Base(f)
 +		info, _ := s.Run("iw", "dev", i, "info")
 +		peer, _ := s.Run("iw", "dev", i, "station", "dump")
 +		if l := parseLink(string(info), string(peer)); l != nil {
-+			l.Router = near(l.MAC, macOf(s.read("/proc/net/arp"), gateway))
++			l.Router = openwrt.Near(l.MAC, macOf(s.read("/proc/net/arp"), gateway))
++			for _, x := range found.List {
++				if slices.Contains(x.BSSIDs, l.MAC) {
++					l.MAC, l.Name, l.Router = x.MAC, x.Name, l.Router || x.Router
++				}
++			}
 +			out["link"] = l
 +			break
 +		}
-+		// no link: does it hear anything of its parent?
-+		scan, _ := s.Run("iw", "dev", i, "scan", "dump")
-+		if h := hears(string(scan), s.uci("wireless.unifi_mesh.ssid"), macOf(s.read("/proc/net/arp"), gateway)); h != nil {
-+			out["heard"] = h
-+		}
 +	}
 +	return out
-+}
-+
-+// bridgeHeard is the strongest a mesh parent is heard while there is no link.
-+type bridgeHeard struct {
-+	Mesh    bool `json:"mesh"` // its mesh, by name; else only the router's other networks
-+	Signal  int  `json:"signal"`
-+	Channel int  `json:"channel"`
-+}
-+
-+var (
-+	reBSS    = regexp.MustCompile(`(?m)^BSS ([0-9a-f:]{17})`)
-+	reSignal = regexp.MustCompile(`(?m)^\s*signal: (-?\d+)`)
-+	reFreq   = regexp.MustCompile(`(?m)^\s*freq: (\d+)`)
-+	reSSID   = regexp.MustCompile(`(?m)^\s*SSID: (.*)$`)
-+)
-+
-+func hears(scan, mesh, router string) *bridgeHeard {
-+	var best *bridgeHeard
-+	at := reBSS.FindAllStringSubmatchIndex(scan, -1)
-+	for n, m := range at {
-+		end := len(scan)
-+		if n+1 < len(at) {
-+			end = at[n+1][0]
-+		}
-+		part, mac := scan[m[0]:end], scan[m[2]:m[3]]
-+		num := func(re *regexp.Regexp) (v int) {
-+			if m := re.FindStringSubmatch(part); m != nil {
-+				v, _ = strconv.Atoi(m[1])
-+			}
-+			return
-+		}
-+		ssid := reSSID.FindStringSubmatch(part)
-+		h := bridgeHeard{ssid != nil && mesh != "" && ssid[1] == mesh, num(reSignal), (num(reFreq) - 5000) / 5}
-+		if !h.Mesh && !near(mac, router) || h.Signal == 0 || h.Channel < 30 {
-+			continue
-+		}
-+		if best == nil || h.Mesh && !best.Mesh || h.Mesh == best.Mesh && h.Signal > best.Signal {
-+			best = &h
-+		}
-+	}
-+	return best
 +}
 +
 +var (
@@ -7510,18 +8185,6 @@ index 0000000..075fb97
 +	return ""
 +}
 +
-+// near: two addresses of one device. A Wi-Fi network has the device's own
-+// address with the "local" bit set or the last byte a little further.
-+func near(a, b string) bool {
-+	x, err1 := net.ParseMAC(a)
-+	y, err2 := net.ParseMAC(b)
-+	if err1 != nil || err2 != nil || len(x) != 6 || len(y) != 6 {
-+		return false
-+	}
-+	d := int(x[5]) - int(y[5])
-+	return x[0]&^2 == y[0]&^2 && bytes.Equal(x[1:5], y[1:5]) && d > -16 && d < 16
-+}
-+
 +func (s *Server) bridge(w http.ResponseWriter, r *http.Request) {
 +	var in struct{ On, Try bool }
 +	if !body(w, r, &in) {
@@ -7542,6 +8205,34 @@ index 0000000..075fb97
 +		return
 +	}
 +	log.Printf("WEB: wireless bridge %s", do)
++	answer(w, true)
++}
++
++// parent: whom to connect to over the mesh; the watcher sees it within seconds.
++func (s *Server) parent(w http.ResponseWriter, r *http.Request) {
++	var in struct{ MAC string }
++	if !body(w, r, &in) {
++		return
++	}
++	const key = "unifi-openwrt.main.parent"
++	args := []string{"-q", "delete", key}
++	if in.MAC != "" {
++		m, err := net.ParseMAC(in.MAC)
++		if err != nil || len(m) != 6 {
++			fail(w, http.StatusBadRequest, "That is not a MAC address.")
++			return
++		}
++		args = []string{"set", key + "=" + m.String()}
++	}
++	if in.MAC != "" || s.uci(key) != "" {
++		if out, err := s.Run("uci", args...); err != nil {
++			log.Printf("WEB: uci: %v: %s", err, out)
++			fail(w, http.StatusInternalServerError, "That did not work. See the log.")
++			return
++		}
++		s.Run("uci", "commit", "unifi-openwrt")
++	}
++	log.Printf("WEB: mesh parent %q", in.MAC)
 +	answer(w, true)
 +}
 +
@@ -7894,10 +8585,10 @@ index 0000000..075fb97
 +}
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
 new file mode 100644
-index 0000000..246fc18
+index 0000000..947bf79
 --- /dev/null
 +++ b/internal/webui/webui_test.go
-@@ -0,0 +1,651 @@
+@@ -0,0 +1,638 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -7920,7 +8611,7 @@ index 0000000..246fc18
 +	"net/http/httptest"
 +	"os"
 +	"path/filepath"
-+	"reflect"
++	"regexp"
 +	"strings"
 +	"sync"
 +	"testing"
@@ -8508,13 +9199,15 @@ index 0000000..246fc18
 +	a.s.Snapshot = func() (*openwrt.Snapshot, error) { n, err := snap(); n.Gateway = "192.168.1.1"; return n, err }
 +	a.put("/sys/class/net/phy0-sta0/x", "")
 +	a.put("/proc/net/arp", "IP address HW type Flags HW address Mask Device\n192.168.1.1 0x1 0x2 24:f5:a2:00:00:11 * br-lan\n")
++	a.put(openwrt.ParentsFile, `{"list":[{"mac":"24:f5:a2:00:00:10","name":"XG","router":true,"bssids":["26:f5:a2:00:00:12"],"seen":1}],"wifi":null}`)
 +	a.put("/var/run/unifi-bridge", "cable no\n")
 +	a.put("/var/run/unifi-bridge-try", "")
 +	a.put("/var/run/unifi-bridge.log", "100 Looking for the mesh.\n160 The mesh is gone. Port 1 carries the data.\n")
 +	var v struct{ Bridge json.RawMessage }
 +	s := a.want(200, "GET", "/api/status", "")
 +	json.Unmarshal([]byte(s), &v)
-+	if want := `{"asleep":"","events":[{"time":100,"text":"Looking for the mesh."},{"time":160,"text":"The mesh is gone. Port 1 carries the data."}],"link":{"mac":"26:f5:a2:00:00:12","router":true,"signal":-63,"channel":149,"width":40,"tx":360,"rx":400,"since":89},"on":true,"reach":"no","trying":true,"way":"cable"}`; string(v.Bridge) != want {
++	v.Bridge = regexp.MustCompile(`"found":.*"link"`).ReplaceAll(v.Bridge, []byte(`"link"`))
++	if want := `{"asleep":"","events":[{"time":100,"text":"Looking for the mesh."},{"time":160,"text":"The mesh is gone. Port 1 carries the data."}],"link":{"mac":"24:f5:a2:00:00:10","name":"XG","router":true,"signal":-63,"channel":149,"width":40,"tx":360,"rx":400,"since":89},"on":true,"parent":"","reach":"no","trying":true,"way":"cable"}`; string(v.Bridge) != want {
 +		t.Errorf("%s\nwant %s", v.Bridge, want)
 +	}
 +	if s := a.want(409, "POST", "/api/bridge", `{"on":true}`); !strings.Contains(s, "First adopt") {
@@ -8526,27 +9219,12 @@ index 0000000..246fc18
 +	if got := strings.Join(a.runs, ";"); got != "/usr/bin/unifi bridge try;/usr/bin/unifi bridge off" {
 +		t.Error(got)
 +	}
-+	if near("24:f5:a2:00:00:12", "24:f5:a3:00:00:11") || near("", "") {
-+		t.Error("near")
-+	}
-+}
-+
-+func TestHears(t *testing.T) {
-+	bss := func(mac, freq, signal, ssid string) string {
-+		return "BSS " + mac + "(on phy0-sta0)\n\tfreq: " + freq + "\n\tsignal: " + signal + " dBm\n\tSSID: " + ssid + "\n"
-+	}
-+	router := "24:f5:a2:00:00:11"
-+	other := bss("aa:bb:cc:00:00:01", "5180.0", "-30.00", "neighbour")
-+	home := bss("24:f5:a2:00:00:13", "5500.0", "-61.00", "Home")
-+	hidden := bss("26:f5:a2:00:00:13", "5500.0", "-60.00", "")
-+	mesh := bss("26:f5:a2:00:00:12", "5180.0", "-75.00", "vwire-1")
-+	for i, c := range []struct {
-+		scan string
-+		want *bridgeHeard
-+	}{{other, nil}, {"", nil}, {other + home + hidden, &bridgeHeard{false, -60, 100}}, {home + mesh + other, &bridgeHeard{true, -75, 36}}} {
-+		if got := hears(c.scan, "vwire-1", router); !reflect.DeepEqual(got, c.want) {
-+			t.Errorf("%d: %+v", i, got)
-+		}
++	a.runs = nil
++	a.want(200, "POST", "/api/parent", `{"mac":"24:F5:A2:00:00:10"}`)
++	a.want(200, "POST", "/api/parent", `{"mac":""}`) // none was chosen: nothing to do
++	a.want(400, "POST", "/api/parent", `{"mac":"$(reboot)"}`)
++	if got := strings.Join(a.runs, ";"); got != "uci set unifi-openwrt.main.parent=24:f5:a2:00:00:10;uci commit unifi-openwrt;uci -q get unifi-openwrt.main.parent" {
++		t.Error(got)
 +	}
 +}
 diff --git a/packaging/files/etc/config/unifi-openwrt b/packaging/files/etc/config/unifi-openwrt

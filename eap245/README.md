@@ -112,14 +112,18 @@ Does not work: DFS events, the debug terminal, WPA3 Enterprise.
 2. The access point that has the **cable** is the parent: *UniFi Devices*, that access point, *Settings*, **Mesh Parent** on. Did you adopt it with version 1.1.2 or older? Then turn *Mesh Parent* off, *Apply Changes*, turn it on,
    *Apply Changes*, once: UniFi only then writes it down.
 3. Wait some ten minutes with both access points on, within reach of each other. UniFi only offers a parent that has *heard* the other one. With clients on its Wi-Fi an access point listens one channel at a time, which takes longer.
-4. Click the access point **without** a cable, *Settings*, and choose its parent. Without a choice it picks one itself.
+4. Which parent? *Overview* on the page of the access point without a cable, at **Connect to**: all parents it hears, by name, and yours has *Your router* in front. Or choose it in UniFi: that access point, *Settings*. The page goes first.
+
+**On its own** (*Automatic*) it does as UniFi's access points do: they all put their name, their model and "this is a mesh" in what they broadcast, also when the mesh is hidden, and it goes by that. A
+[wireless bridge](#wireless-bridge-for-a-switch) takes your router. Only when it has not heard that for a minute, another access point will do, but never one that hangs on its own switch: that leads nowhere, or round in a circle.
 
 This works between these access points, a [Linksys MR8300](../mr8300/README.md) as parent, and UniFi's own. As far as possible: *Transmit Power* on **High** or **Auto**, *Channel* on **Auto**, and 40 MHz in place of 80 on 5 GHz.
 The access point then sends as strong as the law of your country allows on that channel, and not more. It leaves out the channels with radar, so for the longest distance on 5 GHz the MR8300 is the better parent.
 
-**It finds no mesh, while the parent is on?** Look at *Overview* on the page of this access point, at **Mesh**: from 1.1.5 on it says what it does hear.
-- *It hears your router ..., but not its mesh*: the parent sends on a channel with radar (52 to 144), where this access point may only listen, and a parent with older software hides the name of the mesh. Update the parent: an MR8300 to
-  **1.0.7** or newer. Until then, put its 5 GHz channels in UniFi on 36, 40, 44 or 48.
+**It finds no mesh, while the parent is on?** Look at *Overview* on the page of this access point, at **Mesh**: it says what it does hear.
+- *It hears the Wi-Fi of your router ..., but no mesh in it*: the router does not offer one. Update an MR8300 to **1.0.8** or newer: it then always offers its mesh when *Wireless Meshing* is on in UniFi, also if UniFi forgot to pass on *Mesh Parent*,
+  and its page says at *Radios* if it is on the air.
+- *It hears the mesh ..., and tries to connect*, and that stays so: does it say that it is refused? Then the two do not have the same key. Restart both.
 - *It hears nothing*: too far, or 5 GHz is not there yet. On channels with radar the parent first has to listen, for one minute or ten after each start.
 
 ## Wireless bridge for a switch
@@ -130,7 +134,7 @@ router (mesh parent)  ))) 5 GHz (((  EAP245 port 2 ---- trunk port of the switch
 router -- powerline ===== powerline -- PoE injector -- EAP245 port 1   (power + reserve)
 ```
 
-1. Adopt it with a cable, and follow steps 1 to 4 of [Meshing](#meshing). Choose the router (or the access point that hears it best) as its parent.
+1. Adopt it with a cable, and follow steps 1 to 4 of [Meshing](#meshing). It takes your router as its parent by itself; another one you choose at *Connect to* on its page.
 2. Its page, *Settings*, **Wireless bridge for a switch**: *Turn on*. The Wi-Fi networks go off within a minute.
 3. Take the powerline cable out of the switch and put it in the PoE injector (the *LAN* side). The *PoE* side goes to **port 1** (ETH1) of the access point.
 4. Connect **port 2** (ETH2) to a port of the switch that lets all VLANs through: a trunk, native VLAN 1. In UniFi: *Native VLAN* Default, *Tagged VLAN Management* Allow All.

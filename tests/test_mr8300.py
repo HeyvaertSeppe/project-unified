@@ -538,11 +538,16 @@ class Mr8300(unittest.TestCase):
         fw = [v for k, v in apply.build(self.sent(1, 2), ports())[0].items() if k.endswith("firewall-safe.nft")][0]
         chain = fw[fw.index("chain input {"):]
         self.assertLess(chain.index("established"), chain.index("jump c_INPUT"))
+        # the questions that the ad blocker's table sends to its ports, before UniFi's rules for guests drop them
+        self.assertLess(chain.index("dport 5300-5331 ct original proto-dst 53 accept"), chain.index("jump c_INPUT"))
 
     def test_page_and_agent_talk(self):
         did = []
 
         class A:
+            class applier:
+                extras = {"networks": [{"id": "br0", "dev": "br-lan"}]}
+
             def status(self):
                 return {"stage": "start"}
 
@@ -568,6 +573,7 @@ class Mr8300(unittest.TestCase):
             return r.status, json.loads(r.read())
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         self.assertEqual(ask("GET", "/state"), (200, {"stage": "start"}))
+        self.assertEqual(ask("GET", "/networks"), (200, [{"id": "br0", "dev": "br-lan"}]))
         self.assertEqual(ask("POST", "/do", '{"do": "test", "on": true}'), (200, {}))
         self.assertEqual(did, [{"do": "test", "on": True}])
         self.assertEqual(ask("POST", "/do", '{"do": "no"}'), (422, {"error": "Not like that"}))

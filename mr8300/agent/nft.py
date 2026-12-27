@@ -341,6 +341,8 @@ class Firewall:
         base = [
             ("input", ["type filter hook input priority filter; policy drop;"], ["iifname lo accept"] + shut
              + ["ct state { established, related } accept"]     # answers to what this box asks itself: no rule of UniFi may cut it off from the controller
+             # a DNS question that the ad blocker's own table (adblock/server.go) sent to its port, also from a guest network
+             + ["meta l4proto { tcp, udp } th dport 5300-5331 ct original proto-dst 53 accept"]
              + ["jump " + chain("INPUT"), last[policy["INPUT"]]]),
             ("forward", ["type filter hook forward priority filter; policy drop;"], fwd + [last[policy["FORWARD"]]]),
             ("output", ["type filter hook output priority filter; policy accept;"],

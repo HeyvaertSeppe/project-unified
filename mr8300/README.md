@@ -113,13 +113,14 @@ What you change about these networks in UniFi has no effect on the router.
 **Meshing:** other UniFi access points can mesh to this one, on both 5 GHz radios, with all your VLANs. The MR8300 itself does not mesh to others.
 
 1. In UniFi, *Settings, WiFi*: **Wireless Meshing** on.
-2. *UniFi Devices*, **Access Point XG**, *Settings*: **Mesh Parent** on. Did you adopt it with version 1.0.3 or older? Then turn *Mesh Parent* off, *Apply Changes*, turn it on, *Apply Changes*, once: UniFi only then writes it down.
+2. That is enough for the router: from 1.0.8 on it offers its mesh then, whatever *Mesh Parent* says. *Overview* on its page shows it under *Radios*, with the access points that are connected.
+   To have UniFi offer it in the list of step 4: *UniFi Devices*, **Access Point XG**, *Settings*, **Mesh Parent** on. Is it on already? Then turn it off, *Apply Changes*, turn it on, *Apply Changes*, once: UniFi can show it as on without ever having written it down.
 3. Wait some ten minutes. UniFi only offers a parent that has *heard* the other access point, so the Access Point XG listens around by itself. With clients on its Wi-Fi it does that one channel at a time, which takes longer.
 4. Click the other access point, *Settings*, and choose the Access Point XG as its uplink. Without a choice it picks a parent itself.
 
 **As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
 5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm. After a start such a channel first has to listen for radar, for one minute or ten.
-On those channels the name of the mesh is visible, as a network `vwire-` with a row of letters and digits. That has to be so: there an access point may only listen, and it would not find a hidden name. Nobody can join it without the key, which UniFi made and only your access points have.
+The name of the mesh is visible, as a network `vwire-` with a row of letters and digits. UniFi hides it, but a hidden one is only found by asking, which is not allowed on those channels. Nobody can join it without the key, which UniFi made and only your access points have.
 A narrower channel (40 MHz in place of 80) reaches further and is slower. More power than the law allows is not possible, on purpose.
 
 **The WiFiman app** and other programs that look for UniFi devices get the answer *Gateway Max*, from 1.0.4 on. Before, WiFiman went by the maker of the MAC address and called it a Belkin router.
@@ -144,12 +145,40 @@ when nothing on the internet answers any more. UniFi can also send it to you: ch
 | Overview | internet, both halves in UniFi, Wi-Fi, clients |
 | Ports | each port: link, speed, its own network and the VLANs on it |
 | Networks | networks, addresses, DHCP, and the devices in them |
+| Ad blocking | lists, your own rules, and in which networks: [below](#ad-blocking) |
 | Test it, Take over | parts B and C of this guide |
 | Firmware | [new versions](#updates), [installing a file by hand](#update-by-hand), [back to Linksys](#back-to-linksyss-firmware) |
 | Settings | the controller (found by itself, or an address of your choice), start settings, updates, password, restart, back to the first settings |
 | Log | what it is doing |
 
 By SSH (`ssh root@<address>`, same password): `unifi status`, `gateway status`, `unifi log`, `unifi <address of the controller>`, `unifi auto`.
+
+## Ad blocking
+
+From 1.0.8 on, on the page of the router: **Ad blocking**. It is off until you switch it on, and UniFi has nothing to do with it.
+
+1. Switch on the **networks** where you want no ads. The router then fetches the lists by itself, within a minute.
+2. Is something blocked that you need? *What was asked lately* shows it: press **Allow** beside it.
+
+Everything is on that one page:
+
+- **Lists**: each on or off, for all networks or only for some (*Change*). Add one of the known lists, or any other by its address. The router looks for a new version of each list every day, or at once with the button. If the internet or
+  the server of a list is away, the last version stays in use, also after a restart.
+- **Your own rules**: *Block* or *Allow* a name, or write them yourself. They go before all lists.
+- **Devices that are left alone**, *Pause for 30 minutes*, and *What happens with it?* for a name.
+
+There from the start are the [AdGuard DNS filter](https://github.com/AdguardTeam/AdguardSDNSFilter) and [Prime Video filtering](https://github.com/ajstrick81/Prime-Video-Filtering). They are not in this project: the router fetches them from their
+makers. The Prime Video list has its version in its name; the router asks GitHub if there is a newer one, and changes to that.
+It reads rules for AdGuard Home (with exceptions, `*` and regular expressions), hosts files, and plain lists of names.
+
+- **What it cannot do:** it blocks names, not parts of a page or a video. Ads from the same address as the video stay: YouTube, for example. The Prime Video list is an experiment of its maker, partly made for the American service. It also blocks a
+  name that Prime Video uses in Europe (`atv-ps-eu.amazon.com`). Does Prime Video stop working? Press *Allow* at that name, or switch the list off.
+- **Devices with their own DNS server**, such as many televisions, are caught as well, unless you switch that off. A device with a VPN, iCloud Private Relay or encrypted DNS goes around it; the list *HaGeZi: no DNS around it* closes most of those ways.
+- **Your internet does not depend on it:** when the ad blocker stops, all questions go straight to the ordinary DNS server of the router again.
+- What was asked is only kept in memory, and does not leave the router.
+
+> Tested on a virtual MR8300 with the real lists: on and off for each network, a guest network too, a list for one network only, devices with another DNS server, own rules, a server that is away, and the ad blocker crashing or
+> hanging. It took 17 MB of memory. Real televisions, and Prime Video itself, have not been tried.
 
 ## What to expect
 
@@ -221,6 +250,7 @@ Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first t
 
 ## Problems
 
+- **A website or an app stopped working after you switched on ad blocking.** On the page, *Ad blocking*, *Pause for 30 minutes*. Does it work then? *What was asked lately* shows what was blocked: press *Allow* there.
 - **`/fwupdate.html` does not open.** Try it with `http://` in front. Or sign in on Linksys's usual page, scroll to the very bottom, and click on the small link **CA**. *Connectivity* then has a **Choose File**
   button too. A router that has never been set up can answer on `https://192.168.1.1:52000/fwupdate.html`.
 - **Linksys's page does not accept the file.** Nothing has changed on the router. Try once more with another browser, and with the file under its own name. Still not? Then go by way of OpenWrt's own, smaller file:
@@ -247,7 +277,8 @@ Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first t
   controller was away for a moment. After the update they come back by themselves. A 5 GHz network can take one to ten minutes after a start: on many channels the law wants the radio to listen for radar first.
 - **UniFi does not offer the Access Point XG as a mesh parent, or an access point meshes to another one.** Update to 1.0.4 or newer, and follow *Meshing* in [part D](#d-adopt), also the step that turns *Mesh Parent* off and on.
   Does an access point stay with its old parent? Restart it: it looks for a parent when it starts.
-- **An access point finds no mesh any more, while it worked before.** Update to 1.0.7 or newer. Older versions hid the name of the mesh, also on the channels with radar (52 to 144), where access points then cannot find it. With *Channel* on Auto the router takes those channels, because they reach furthest.
+- **An access point finds no mesh any more, while it worked before.** Update to 1.0.8 or newer. Older versions hid the name of the mesh (up to 1.0.6 on every channel, 1.0.7 on some), and offered none when UniFi had not passed on *Mesh Parent*.
+  If the mesh falls off the air, the router starts that radio again by itself, within two minutes.
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** with SSH, after you put it in the place of the old gateway: that is right, it is another device on that address. On your computer: `ssh-keygen -R <address>`.
 - **A web browser warns about the certificate of your controller.** The MR8300 does not check that certificate when the controller has a private address (10.x, 172.16 to 31, 192.168.x), because it is one that the controller made
   itself. Read the settings only in a network that you trust.

@@ -1,5 +1,5 @@
 """What the web server of the access point half (uow -web) asks and tells this half, over a socket that only root can open:
-GET /state gives what the page shows, POST /do what somebody pressed. Signing in is done there."""
+GET /state gives what the page shows, GET /networks the networks of this box, POST /do what somebody pressed. Signing in is done there."""
 import json
 import logging
 import os
@@ -28,6 +28,8 @@ def serve(agent, path=SOCKET):
             self.wfile.write(body)
 
         def do_GET(self):
+            if self.path == "/networks":       # what the ad blocker (uow -adblock) asks all the time
+                return self.reply(200, agent.applier.extras.get("networks") or [])
             if self.path != "/state":
                 return self.reply(404, {"error": "not here"})
             try:
