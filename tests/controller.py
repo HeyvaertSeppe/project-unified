@@ -56,8 +56,20 @@ class Controller(object):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-        self.server = HTTPServer(("127.0.0.1", 0), H)
-        self.url = "http://127.0.0.1:%d/inform" % self.server.server_address[1]
+        self.server, self.handler, self.address = None, H, ("127.0.0.1", 0)
+        self.on()
+        self.url = "http://127.0.0.1:%d/inform" % self.address[1]
+
+    def off(self):
+        """Switched off, for the night for example. on() switches it on again, at the same address."""
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+    def on(self):
+        self.server = HTTPServer(self.address, self.handler)
+        self.address = self.server.server_address
         t = threading.Thread(target=self.server.serve_forever, args=(0.02,))
         t.daemon = True
         t.start()
@@ -97,5 +109,4 @@ class Controller(object):
         return 200, self.last
 
     def close(self):
-        self.server.shutdown()
-        self.server.server_close()
+        self.off()

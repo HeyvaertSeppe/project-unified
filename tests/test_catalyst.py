@@ -107,6 +107,22 @@ class Adoption(Base):
         self.assertEqual(self.ctl.seen[-1]["cfgversion"], "v1")
         self.assertNotIn("secret", json.dumps(self.a.state))
 
+    def test_controller_switched_off(self):
+        """Off for the night, with a restart of the switch in that night: the settings stay, and in the morning it goes on by itself."""
+        self.adopt(controller.system_cfg(vlans=(1, 30)))
+        self.ctl.off()
+        n, night = len(self.sw.sent), json.dumps(self.sw.ifs, sort_keys=True)
+        for again in (False, True):
+            if again:
+                self.a = self.make()
+            for _ in range(3):
+                self.a.cycle()
+            self.assertIn("no answer from", self.a.contact)
+            self.assertEqual((self.sw.sent[n:], json.dumps(self.sw.ifs, sort_keys=True), self.a.state["adopted"]), ([], night, True))
+        self.ctl.on()
+        self.a.cycle()
+        self.assertEqual((self.a.contact, self.sw.sent[n:]), ("connected", []))
+
     def test_never_reports_its_own_address(self):
         """Same address = UniFi tries SSH adoption against IOS and fails."""
         self.a.cycle()
@@ -863,6 +879,12 @@ class Updates(unittest.TestCase):
         u.thread.join()
         self.assertIn("no list of versions", u.error)       # the repository is still private
         self.assertEqual(self.a.updater.offered(), None)
+        # UniFi pushes a firmware of Ubiquiti's, and there is no newer agent: it hears that it is done, until there is one
+        self.a.handle({"_type": "upgrade", "version": "7.2.123.16565", "url": "https://x/y.bin"})
+        u.thread.join()
+        self.assertEqual((self.a.firmware(), u.offered()), ("7.2.123.16565", None))
+        self.assertTrue(u.again and len(u.waits) == 2)      # the list could not be read, so once more in a minute
+        u.waits, u.again = [], 0
         self.release("9.0.0", "Faster")
         u.start("look")
         u.thread.join()
@@ -879,6 +901,7 @@ class Updates(unittest.TestCase):
         # off is off, whoever asks: UniFi, the page or ctl.py
         self.a.handle({"_type": "upgrade", "version": "7.2.123.16565", "url": "https://x/y.bin"})
         self.assertIn("updates are off", self.a.log_lines[-1][1])
+        self.assertEqual(self.a.payload()["version"], "7.2.123.16565")       # and UniFi is content
         for what in (u.look, u.install):
             self.assertRaises(update.Problem, what)
         self.assertRaises(update.Problem, u.start, "install")

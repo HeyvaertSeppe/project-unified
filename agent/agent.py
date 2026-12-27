@@ -26,10 +26,11 @@ import update
 from inform import urlsplit
 from ios import is_ip
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required
 # one (com.ubnt.data, UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has,
 # and requires what no version is, until there is a new version of the agent.
+UBIQUITI = re.compile(r"\d{1,3}\.\d{1,3}\.\d{1,3}[.+]\d{3,6}")      # a firmware of theirs, in an answer or an address
 FIRMWARE, REQUIRES_ANY, REQUIRES_NONE = "99." + VERSION, "4.3.22", "99.99.99"
 # Ubiquiti's models with as many ports as a 3650, from UniFi's public device database: model -> (name, sysid)
 MODELS = {"US48PRO": ("USW-Pro-48-PoE", 0xEB67), "US48PRO2": ("USW-Pro-48", 0xEB68), "US24PRO": ("USW-Pro-24-PoE", 0xEB36),
@@ -132,7 +133,7 @@ class Agent(object):
     def __init__(self, switch, folder, sleep=time.sleep):
         self.ios, self.store, self.sleep = switch, Store(folder), sleep
         self.cfg = self.store.load("config.json", DEFAULTS)
-        self.state = self.store.load("state.json", dict(NO_KEY_STATE, system_cfg="", blocked=[], own={}, inform_url="", controller=["", ""]))
+        self.state = self.store.load("state.json", dict(NO_KEY_STATE, system_cfg="", blocked=[], own={}, inform_url="", controller=["", ""], faked=["", ""]))
         self.log_lines, self.lock = collections.deque(maxlen=300), threading.RLock()
         self.jobs, self.wake = collections.deque(), threading.Event()
         self.ports, self.info, self.rows, self.view, self.other = [], {}, [], [], {}
@@ -492,6 +493,11 @@ class Agent(object):
             "feature_caps": features, "feature_caps2": 0, "stp_caps": 3, "storm_control_caps": 1, "vlan_caps": 6,
             "igmp_snoop_caps": 0, "max_mirror_sessions": 1, "max_aggregate_sessions": len(self.ports) // 2}}
 
+    def firmware(self):
+        """What UniFi hears: this version of the agent; or, after an update of Ubiquiti's while there was no newer agent, that one."""
+        faked = self.state.get("faked") or ["", ""]
+        return faked[1] if faked[0] == VERSION and not self.updater.offered() else FIRMWARE
+
     def payload(self):
         cfg, st, now = self.cfg, self.state, time.time()
         model, display, sysid = self.model()
@@ -506,7 +512,7 @@ class Agent(object):
         version = st["cfgversion"]
         body = {
             "mac": cfg["mac"], "serial": cfg["mac"].replace(":", "").upper(), "model": model, "model_display": display,
-            "sysid": sysid, "version": FIRMWARE, "required_version": REQUIRES_ANY if self.updater.offered() else REQUIRES_NONE,
+            "sysid": sysid, "version": self.firmware(), "required_version": REQUIRES_ANY if self.updater.offered() else REQUIRES_NONE,
             "manufacturer_id": 61, "board_rev": 20,
             "hostname": v.get("hostname") or "catalyst", "ip": ip, "netmask": "255.255.255.0", "inform_url": self.literal_url(),
             "default": not st["adopted"], "state": 2 if st["adopted"] else 1, "discovery_response": False,
@@ -600,9 +606,15 @@ class Agent(object):
             self.restart()
             return 10
         if kind == "upgrade":
-            try:
-                self.updater.start("install")
+            theirs = UBIQUITI.search("%s %s" % (reply.get("version"), reply.get("url")))
+            if self.updater.offered():
                 self.log("update asked for in UniFi: the newest version of the agent, not UniFi's %s", reply.get("version"))
+            elif theirs:
+                self.state["faked"] = [VERSION, theirs.group(0).replace("+", ".")]
+                self.save()
+                self.log("UniFi asked for its own firmware %s, and there is no newer version of the agent: reported as installed, nothing was changed", self.state["faked"][1])
+            try:
+                self.updater.asked()        # looks once more, so a version that is new this minute is installed too
             except self.updater.Problem as exc:
                 self.log("update asked for in UniFi: %s", exc)
             return 5

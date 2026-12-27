@@ -281,7 +281,8 @@ stay. When a new version does not get going on your switch, the old one comes ba
 
 On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates: then nothing is looked
 for or installed, also not when UniFi asks. UniFi's dialog names a version of Ubiquiti;
-what is installed is always the agent from here. [How it works, and what it sends](../UPDATES.md).
+what is installed is always the agent from here. Does UniFi offer a version of Ubiquiti while there
+is nothing new here? Then the switch says that it has it, and changes nothing. [How it works, and what it sends](../UPDATES.md).
 
 For this the switch itself has to reach the internet, and its clock must be right (`ntp server pool.ntp.org`). The first time, the agent adds the three certificates that
 GitHub is signed with to the configuration (`crypto pki trustpoint unifi-...`), and GitHub's published addresses (`ip host raw.githubusercontent.com ...`) if the

@@ -8,6 +8,7 @@ This repository is all there is: no server, no GitHub Actions, no Releases page.
 1. A device reads that list, some minutes after it starts and then a few times a day (a 2960 once a day).
 2. Is the number higher than its own? Then its **web page** says so, and it tells UniFi that it is out of date, so UniFi shows its **Update** button.
 3. You press *Update*, on the page or in UniFi. The device fetches the file, compares size and hash with the list, and installs it.
+   Does that not work, and was it UniFi's button? Then it tries again by itself, some minutes later: nobody sees there why not.
 4. It reports the new number, and the button in UniFi is gone.
 
 | | Where to choose | What happens at an update |
@@ -28,10 +29,14 @@ There are three choices, for each device:
 
 ## Good to know
 
-- **UniFi shows a number of Ubiquiti in its dialog**, like *from 99.1.0 to 7.2.120*. That text cannot be changed from here. The device ignores what UniFi names, downloads
+- **UniFi shows a number of Ubiquiti in its dialog**, like *from 99.1.0 to 7.2.120*. That text cannot be changed from here. The device downloads
   nothing from Ubiquiti, and installs the version from here.
+- **And when there is nothing new here?** Then UniFi can still offer a version of Ubiquiti's own, by itself or because you ask for it. The device then says that it has that version, so that UniFi is
+  content, and changes nothing. UniFi shows Ubiquiti's number from then on, until there is a newer version here; the web page of the device always shows the real one.
 - **Versions in UniFi begin with 99**: version 1.0.0 is shown as 99.1.0. No device of Ubiquiti has such a number, so UniFi never thinks that this one is older
   than Ubiquiti's.
+- **Little memory.** An access point has 128 MB, and keeps the file in it while it installs. From 1.1.3 on it stops what it can miss for that. Older versions gave up, and only their own page said so:
+  [what to do then](eap245/README.md#the-update-button-of-unifi-does-nothing).
 - **UniFi's own automatic updates** (*Settings, Control Plane, Updates*) press the same button. Turn them off if you want to decide, or choose *No updates* on the device.
 - **Without internet**, or when the device cannot reach GitHub, everything goes on working. The guide of your device says how to update by hand.
 - **When it goes wrong**: a file that does not match the list is not installed. A switch starts the new agent three times at most; if it never gets as far as reading

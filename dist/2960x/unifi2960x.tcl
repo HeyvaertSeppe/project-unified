@@ -453,6 +453,12 @@ proc update_round {} {
         if {[regexp {^bad (\S+)$} $t x v] && [string equal $v $UPD(version)] && ![string match "version $v did*" $UPD(error)]} { set UPD(error) "version $v did not work on this switch, so version $VERSION was put back"; save_upd; log "update: $UPD(error)" }
     }
     if {[string equal $SET(update) off]} return
+    global BUTTON
+    if {[info exists BUTTON] && [clock seconds] > [lindex $BUTTON 0]} {
+        set rest [lrange $BUTTON 1 end]; unset BUTTON
+        if {[catch {alone update_install}] && [llength $rest]} { set BUTTON [concat [expr {[clock seconds] + [lindex $rest 0]}] [lrange $rest 1 end]] }
+        return
+    }
     set ago [expr {[clock seconds] - $UPD(checked)}]
     if {$ago < 0 || $ago > ($UPD(fails) && $UPD(fails) < 6 ? 7200 : 86400)} { catch {alone update_look}; return }
     if {![string equal $SET(update) auto] || ![string length [offered]] || [string equal [tried] "bad $UPD(version)"] || [clock seconds] - $UPD(night) < 72000} return
@@ -460,7 +466,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.6.3
+set VERSION 2.6.4
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -519,7 +525,7 @@ proc save_set {} {
 }
 proc fresh {} {
     global ST DEFKEY
-    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 ctl "" ctlurl "" found "" shown "" nr 0]
+    array set ST [list key $DEFKEY adopted 0 cfgversion ? url "" cfg "" blocked "" vlans "" channels "" sessions "" drops "" routing 0 noroute "" retry 0 ver "" last 0 reset 0 same 0 auto 0 ctl "" ctlurl "" found "" shown "" fake "" nr 0]
 }
 proc parse_state {text} {
     global ST
@@ -1828,7 +1834,9 @@ proc route_step {lines} {
     foreach l $lines { set undo [concat [list [expr {[string match "no *" $l] ? [string range $l 3 end] : "no $l"}]] $undo] }
     foreach l $undo { type [list $l] }
     foreach l $lines { if {[string equal $l "ip routing"]} { set ST(routing) 0 } }
-    set ST(noroute) [sum $lines]; save_state
+    for {set i 0} {$i < 9 && !$ok} {incr i} { after 5000; set ok [reachable] }
+    if {$ok} { set ST(noroute) [sum $lines] } else { log "the controller is not there with the former routes either, so it is away itself: the routes are tried again when it is back" }
+    save_state
 }
 proc reachable {} {
     regexp {^http://([^:/]+):([0-9]+)} [inform_url] x h p
@@ -1859,6 +1867,18 @@ proc compare {} {
     if {![string equal $was $DIFF]} { log $DIFF }
     return 0
 }
+proc while_there {steps} {
+    global HOLD
+    set out {}
+    foreach s $steps {
+        if {[lsearch {uplink routing} [lindex $s 0]] >= 0} {
+            if {![info exists there]} { set there [reachable] }
+            if {!$there} { lappend HOLD "[lindex $s 1]: waits until the controller answers"; continue }
+        }
+        lappend out $s
+    }
+    return $out
+}
 proc push_all {once} {
     global SET ST UPLINK LEFT H NOUP HOLD
     set LEFT ""
@@ -1869,7 +1889,7 @@ proc push_all {once} {
         if {[catch {want; have; set steps [plan]} e]} { set LEFT $e; return 0 }
         set todo {}
         foreach s $steps { if {!([string equal [lindex $s 0] uplink] && [info exists NOUP])} { lappend todo $s } }
-        set steps $todo
+        set steps [while_there $todo]
         if {![llength $steps]} { set LEFT [join $HOLD "; "]; if {[info exists NOUP]} { set LEFT "the uplink could not become a trunk; $LEFT" }; return 0 }
         if {$try == 3} break
         own; save_state
@@ -1981,7 +2001,7 @@ proc payload {{full 1}} {
     set ip 192.0.2.[expr {$tail % 254 + 1}]
     if {$ST(adopted) && [ip? $SW(ip)]} { set ip $SW(ip) }
     set up [expr {$SW(up) + $now - $START}]
-    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"$FIRMWARE\",\"required_version\":\"[expr {[string length [offered]] ? "4.3.22" : "99.99.99"}]\",\"manufacturer_id\":61,\"board_rev\":20"
+    set b "\"mac\":\"$SW(mac)\",\"serial\":\"[string toupper $serial]\",\"model\":\"$code\",\"model_display\":\"$name\",\"sysid\":$sys,\"version\":\"[firmware]\",\"required_version\":\"[expr {[string length [offered]] ? "4.3.22" : "99.99.99"}]\",\"manufacturer_id\":61,\"board_rev\":20"
     append b ",\"hostname\":[js $SW(host)],\"ip\":\"$ip\",\"netmask\":\"255.255.255.0\",\"inform_url\":[js [inform_url]],\"default\":[jb [expr {!$ST(adopted)}]],\"state\":[expr {$ST(adopted) ? 2 : 1}]"
     append b ",\"cfgversion\":[js $ST(cfgversion)],\"uptime\":$up,\"time\":$now,\"inform_min_interval\":90,\"uplink\":\"eth0\",\"internet\":true,\"has_fan\":[jb [expr {$HW(fans) > 0}]],\"has_temperature\":[jb [expr {![string equal $HW(temp) ""]}]],\"overheating\":[jb $HW(hot)]"
     if {![string equal $HW(temp) ""]} { append b ",\"general_temperature\":$HW(temp)" }
@@ -2062,13 +2082,25 @@ proc inform {{full 1}} {
         reboot { global SET
             if {[string equal $SET(restart) on]} { reload "UniFi" } else { log "restart from UniFi ignored (allow it with: unifi restart on)" } }
         upgrade {
+            global BUTTON ST VERSION
             log "update asked for in UniFi"
+            catch {unset BUTTON}
             if {[catch {alone update_install} e]} { log "no update: $e" } elseif {[replaced]} { return 0 }
+            if {[string length [offered]]} { set BUTTON [list [expr {[clock seconds] + 60}] 300 900]; return 2 }
+            set theirs ""
+            foreach k {url version} { if {[info exists R($k)]} { regexp {[0-9]+\.[0-9]+\.[0-9]+[.+][0-9][0-9][0-9]+} $R($k) theirs } }
+            if {[string length $theirs]} {
+                regsub {\+} $theirs . theirs
+                set ST(fake) "$VERSION $theirs"
+                save_state
+                log "UniFi's own firmware $theirs is reported as installed; nothing was changed"
+            }
             return 2
         }
     }
     return 10
 }
+proc firmware {} { global ST VERSION FIRMWARE; return [expr {[string equal [lindex $ST(fake) 0] $VERSION] && ![string length [offered]] ? [lindex $ST(fake) 1] : $FIRMWARE}] }
 proc reload {who} {
     log "restart, asked by $who"
     if {[info exists ::KRON]} {

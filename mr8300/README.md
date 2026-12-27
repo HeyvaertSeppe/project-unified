@@ -155,7 +155,9 @@ By SSH (`ssh root@<address>`, same password): `unifi status`, `gateway status`, 
 **Comes from UniFi and works**, tried in the simulation: networks and VLANs, VLANs per port, DHCP with fixed addresses, local DNS names, port forwards, static routes, firewall rules and groups, guest and isolated networks,
 blocking devices, Wi-Fi with WPA2/WPA3, hidden, guest and on a VLAN, channels, power, statistics and clients.
 
-**Made and accepted by the programs that must run it, but not tried with real traffic:** PPPoE, a VLAN or a fixed address on the internet side, IPv6, UPnP, dynamic DNS, smart queues, WireGuard, OpenVPN, L2TP, IPsec, and Wi-Fi with a login per person (WPA2 Enterprise).
+**Tried with real traffic in a simulation:** the WireGuard server, with UniFi's *Pre-Shared Key*: with the key the tunnel works, and without it the router does not answer.
+
+**Made and accepted by the programs that must run it, but not tried with real traffic:** PPPoE, a VLAN or a fixed address on the internet side, IPv6, UPnP, dynamic DNS, smart queues, OpenVPN, L2TP, IPsec, and Wi-Fi with a login per person (WPA2 Enterprise).
 
 **Does not work:** intrusion detection (IDS/IPS: too heavy for this hardware), a second internet connection, a guest portal, the names of apps in the traffic statistics, `config.gateway.json`, WPA3 Enterprise, the
 debug terminal, and the USB port. UniFi may show these anyway, because a real Gateway Max has them.
@@ -166,6 +168,14 @@ debug terminal, and the USB port. UniFi may show these anyway, because a real Ga
 - **Networks can reach each other**, as is normal in UniFi, unless you isolate them or make firewall rules. Between taking over and adopting, only the older kind of firewall rules is used, not the newer *zones*.
 - **UniFi's *Update* button** at the Access Point XG updates both halves: it is one box. At the Gateway Max it does the same.
 - **It works without the controller**, also after a power cut: it keeps the last settings.
+
+## A safer WireGuard
+
+The WireGuard server runs on this router, and you set it up in UniFi as always. Its encryption has not been broken. An extra key for each device also protects what is sent today against the computers of the future:
+
+1. In UniFi, *Settings, VPN, VPN Server*, your WireGuard server: open the client, turn on **Pre-Shared Key**, press *Generate*, and save.
+2. Load the new configuration or scan the new QR code on that device, and remove the old one there: without the key it does not connect any more.
+3. Give every device a client of its own, remove those that you do not use, and never send a configuration or QR code by mail or chat: it is a key to your network.
 
 ## The light
 

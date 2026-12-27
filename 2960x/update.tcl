@@ -144,6 +144,13 @@ proc update_round {} {
         if {[regexp {^bad (\S+)$} $t x v] && [string equal $v $UPD(version)] && ![string match "version $v did*" $UPD(error)]} { set UPD(error) "version $v did not work on this switch, so version $VERSION was put back"; save_upd; log "update: $UPD(error)" }
     }
     if {[string equal $SET(update) off]} return
+    # UniFi's button did not work: some more times, as nobody sees there why not
+    global BUTTON
+    if {[info exists BUTTON] && [clock seconds] > [lindex $BUTTON 0]} {
+        set rest [lrange $BUTTON 1 end]; unset BUTTON
+        if {[catch {alone update_install}] && [llength $rest]} { set BUTTON [concat [expr {[clock seconds] + [lindex $rest 0]}] [lrange $rest 1 end]] }
+        return
+    }
     set ago [expr {[clock seconds] - $UPD(checked)}]
     if {$ago < 0 || $ago > ($UPD(fails) && $UPD(fails) < 6 ? 7200 : 86400)} { catch {alone update_look}; return }
     # by itself: once a night, and never one that has failed here

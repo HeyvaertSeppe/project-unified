@@ -62,7 +62,8 @@ looked for or installed, also not when UniFi asks. On the switch itself:
     guestshell run python /flash/unifi3650/agent/ctl.py update off          or auto, or offer
 
 Guest Shell needs a way to the internet for this, through Gi0/0.
-UniFi's dialog names a version of Ubiquiti; what is installed is always the agent from here. [How it works, and what it sends](../UPDATES.md).
+UniFi's dialog names a version of Ubiquiti; what is installed is always the agent from here. Does UniFi offer a version of Ubiquiti while there
+is nothing new here? Then the switch says that it has it, and changes nothing. [How it works, and what it sends](../UPDATES.md).
 
 ### Update by hand
 

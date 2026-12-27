@@ -417,14 +417,12 @@ class Agent2960(unittest.TestCase):
         def cutting(lines):
             out = ask(lines)
             if "switchport mode trunk" in self.lines(48):
-                self.c.server.shutdown()
-                self.c.server.server_close()
+                self.c.off()
             return out
         self.f.ios_config = cutting
         self.run_agent(5)
         self.assertNotIn("switchport mode trunk", self.lines(48))
         self.assertTrue([l for l in self.f.logged if "changing it back" in l], self.f.logged)
-        self.c.server.shutdown = self.c.server.server_close = lambda: None
 
     def test_commands(self):
         self.config("", (1,))
@@ -572,14 +570,14 @@ class Agent2960(unittest.TestCase):
         self.f.template, self.f.defgw = "lanbase-routing", "192.168.1.1"      # the controller is in another network
         self.f.top.append("ip default-gateway 192.168.1.1")
         self.real()
-        ask, addr = self.f.ios_config, self.c.server.server_address
+        ask = self.f.ios_config
 
         def cutting(lines):
             out = ask(lines)
-            if "ip routing" in self.f.top and self.c.server:
-                self.c.server.shutdown()
-                self.c.server.server_close()
-                self.c.server = None
+            if "ip routing" in self.f.top:
+                self.c.off()
+            elif not self.c.server:
+                self.c.on()
             return out
         self.f.ios_config = cutting
         self.run_agent(5)
@@ -590,7 +588,35 @@ class Agent2960(unittest.TestCase):
         n = len(self.f.sent)
         self.run_agent(3)       # not again and again
         self.assertNotIn("ip routing", self.f.sent[n:])
-        self.c.server = type("S", (), {"shutdown": lambda s: None, "server_close": lambda s: None})()
+
+    def test_controller_switched_off(self):
+        """Off for the night, just after it changed something, and with restarts of the agent in that night. Nothing on the switch changes, no change is
+        taken for a wrong one, and in the morning it goes on where it was."""
+        self.f.template, self.f.defgw = "lanbase-routing", "192.168.1.1"
+        self.f.top.append("ip default-gateway 192.168.1.1")
+        self.real()
+        ask = self.f.ios_config
+
+        def asleep(lines):
+            out = ask(lines)
+            if "ip routing" in self.f.top:
+                self.c.off()
+            return out
+        self.f.ios_config = asleep
+        self.run_agent(5)
+        self.assertTrue([l for l in self.f.logged if "it is away itself" in l], self.f.logged)
+        self.f.ios_config = ask
+        n, night = len(self.f.sent), {p: list(l) for p, l in self.f.ifs.items()}
+        for _ in range(2):
+            self.run_agent(3)
+        self.assertEqual((self.f.sent[n:], self.f.ifs), ([], night))
+        self.assertIn("now adopted=1", self.read("unifi2960x.html"))
+        self.assertIn("now talk=no answer from", self.read("unifi2960x.html"))
+        self.assertIn("waits until the controller answers", " ".join(self.f.logged))
+        self.c.on()
+        self.run_agent(5)
+        self.assertIn("ip routing", self.f.top)
+        self.assertIn("now talk=connected", self.read("unifi2960x.html"))
 
     def test_addresses_and_vtp_of_somebody_else(self):
         self.f.template, self.f.domain = "lanbase-routing", "HOME"
@@ -1008,6 +1034,25 @@ class Agent2960(unittest.TestCase):
         self.assertEqual({u.split("/main/")[1] for u in self.f.fetched}, set(self.f.files))
         self.assertTrue(self.c.seen[-1]["state"] == 2 and self.c.seen[-1]["port_table"])
 
+    def test_update_of_ubiquiti(self):
+        """UniFi pushes a firmware of its own while there is no newer agent: it hears that it is done, until there is one."""
+        self.installed()
+        self.release(self.own)
+        self.web("update", "look", "x")
+        self.c.once = [{"_type": "upgrade", "version": "7.2.123.16565", "url": "https://x/y.bin"}]
+        self.load(4)
+        self.assertEqual(self.seen(), ["7.2.123.16565", "99.99.99"])
+        self.assertEqual((self.read("unifi2960x.tcl"), self.read("unifi2960x.try")), (self.now, "ok\n"))
+        self.load()          # another start of the agent
+        self.assertEqual(self.seen(), ["7.2.123.16565", "99.99.99"])
+        self.release("9.0.0")
+        self.web("update", "look", "x")
+        self.load()
+        self.assertEqual(self.seen(), ["99." + self.own, "4.3.22"])
+        self.c.once = [{"_type": "upgrade", "version": "7.2.124.16600", "url": "https://x/y.bin"}]
+        self.load(8)
+        self.assertEqual(self.seen(), ["99.9.0.0", "99.99.99"])
+
     def test_certificates_as_ios_writes_them(self):
         import ssl
         self.installed()
@@ -1093,7 +1138,7 @@ class Agent2960(unittest.TestCase):
         for what in ("look", "install"):
             self.assertIn("updates are off", self.web("update", what, "x"))
         self.assertIn("updates are off", "\n".join(self.f.logged))
-        self.assertEqual((self.f.fetched, self.read("unifi2960x.tcl"), self.read("unifi2960x.try"), self.seen()), ([], self.now, "ok\n", ["99." + self.own, "99.99.99"]))
+        self.assertEqual((self.f.fetched, self.read("unifi2960x.tcl"), self.read("unifi2960x.try"), self.seen()), ([], self.now, "ok\n", ["7.2.123.16565", "99.99.99"]))
         self.assertEqual(self.web("update", "auto", "x"), "Done.")
         self.assertIn("update=auto", self.read("unifi2960x.set"))
         self.load(12)

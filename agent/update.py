@@ -205,6 +205,7 @@ class Updater(object):
         self.a, self.version, self.home = a, version, home
         self.new, self.checked, self.error, self.doing = None, 0, "", ""
         self.next, self.night_t, self.tried, self.thread = time.time() + 90, 0, 0, None
+        self.waits, self.again = [], 0          # UniFi's button: when it is tried again
         t = trial(home)
         self.bad = t["to"] if t and t.get("bad") else ""
         self.on_trial = bool(t) and not self.bad
@@ -286,6 +287,11 @@ class Updater(object):
             self.thread.start()
         return True
 
+    def asked(self):
+        """UniFi's Update button. Nobody sees there why it did not work, so it is tried some more times."""
+        self.waits, self.again = [60, 300, 900], 0
+        self.start("install")
+
     def work(self, what):
         try:
             getattr(self, what)()
@@ -294,8 +300,11 @@ class Updater(object):
         except Exception as exc:
             self.error = "%s: %s" % (type(exc).__name__, exc)
         else:
+            self.waits = []
             if self.doing == "Installing":
                 return
+        if what == "install" and self.waits:
+            self.again = time.time() + self.waits.pop(0)
         self.doing = ""
         if self.error:
             self.a.log("update: %s", self.error)
@@ -312,7 +321,10 @@ class Updater(object):
         """Once per round of the agent's loop."""
         if self.mode == "off":
             return
-        if time.time() > self.next:
+        if self.again and time.time() > self.again:
+            self.again = 0
+            self.start("install")
+        elif time.time() > self.next:
             self.next = time.time() + RETRY
             self.start("look")
         elif self.mode == "auto" and self.offered() and self.new["version"] != self.bad and time.time() > max(self.night_t + 600, self.tried + 72000):

@@ -278,13 +278,18 @@ function ports(s) {
   }));
 }
 
+// The controller is silent, or answers with the errors of one that is starting: it is switched off for the night, for example.
+const asleep = s => /^no answer from|^the controller answered HTTP (404|5\d\d)/i.test(s.contact || "");
+
 function render(s) {
   last = s;
   document.title = s.name + " \u00B7 Project UniFied"; all(".product").forEach(e => e.textContent = s.name);
   const [dot, text, about] = !s.controller ? ["seek", "Looking for your UniFi controller", "It searches the network of " + (s.ip || "the switch") + ". This can take some minutes."] :
     !s.adopted ? ["warn", "Ready to adopt", "Open UniFi on " + s.controller + ", go to UniFi Devices and click Adopt."] :
     s.ok ? ["ok", "Connected to UniFi", "Adopted by UniFi on " + s.controller + (s.applying ? ", which configures this switch." : ". It only looks for now: see the page UniFi.")] :
-    ["bad", s.contact ? s.contact.charAt(0).toUpperCase() + s.contact.slice(1) : "UniFi does not answer", "The switch keeps working. Controller: " + s.controller + "."];
+    asleep(s) ? ["", "UniFi server is offline", "The switch keeps working with the last settings from UniFi. It connects again by itself when the server is back." +
+      (s.silent >= 60 ? " Last contact: " + span(s.silent) + " ago." : "")] :
+    ["warn", s.contact ? s.contact.charAt(0).toUpperCase() + s.contact.slice(1) : "UniFi does not answer", "The switch keeps working. Controller: " + s.controller + "."];
   $("#dot").className = "dot " + dot; $("#state").textContent = text; $("#about").textContent = about;
   $("#alert").hidden = !s.problems.length; $("#alert").textContent = s.problems.join(" ");
   face(s); ports(s);

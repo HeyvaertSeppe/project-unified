@@ -9,23 +9,47 @@
 set them up there. It runs **on the device itself**, so there is no extra computer. Every device finds your controller by itself, has a web
 page of its own, and gets new versions from here.
 
-| Your device | In UniFi it is a | Guide | Tested on a real one? |
-| --- | --- | --- | --- |
-| Cisco Catalyst **2960-X** and **2960-XR**, all models | USW-Pro-48-PoE, or [what fits](MODELS.md) | [`2960x/`](2960x/README.md) | **Yes: the WS-C2960X-48LPS-L.** The other models: not tested |
-| Cisco Catalyst **2960 without X**, all models: 2960, G, Plus, S, SF, C, CG, CX, L | [the UniFi switch closest to it](MODELS.md) | [`2960x/`](2960x/README.md#a-2960-without-x) | **No, not tested** |
-| Cisco Catalyst **3650**, all models | USW-Pro-48-PoE, or [what fits](MODELS.md#catalyst-3650) | [`3650/`](3650/README.md) | **No, not tested** |
-| TP-Link **EAP245** v3 | UAP-AC-Pro | [`eap245/`](eap245/README.md) | **Yes: the v3** |
-| TP-Link **EAP245** v1 | UAP-AC-Pro | [`eap245/`](eap245/README.md) | **No, not tested** |
-| TP-Link **EAP225** v3, v4 | UAP-AC-LR | [`eap225/`](eap225/README.md) | **No, not tested** |
-| Linksys **MR8300**, a Wi-Fi router | a **Gateway Max** and an **Access Point XG**, both in one box | [`mr8300/`](mr8300/README.md) | Installs, and is adopted, on a real one; the rest only in a simulation |
+**On this page:** [Devices](#devices) · [What was tested](#what-was-tested) · [Install](#install) · [Updates](#updates) · [When the UniFi server is off](#when-the-unifi-server-is-off) · [Good to know](#good-to-know)
 
-*Not tested* means: tried in a simulation, where a real UniFi Network 10.6 adopted such devices and set them up. Read the *Status* in the guide of your device, begin with one that you can do
-without for a while, and keep the way back at hand that the guide describes. Did you try one? Tell it in an issue, also when it works.
+## Devices
+
+| Your device | In UniFi it is a | Guide |
+| --- | --- | --- |
+| Cisco Catalyst **2960-X** and **2960-XR**, all models | USW-Pro-48-PoE, or [what fits](MODELS.md) | [`2960x/`](2960x/README.md) |
+| Cisco Catalyst **2960 without X**: 2960, G, Plus, S, SF, C, CG, CX, L | [the UniFi switch closest to it](MODELS.md) | [`2960x/`](2960x/README.md#a-2960-without-x) |
+| Cisco Catalyst **3650**, all models | USW-Pro-48-PoE, or [what fits](MODELS.md#catalyst-3650) | [`3650/`](3650/README.md) |
+| TP-Link **EAP245** v1, v3 | UAP-AC-Pro | [`eap245/`](eap245/README.md) |
+| TP-Link **EAP225** v3, v4 | UAP-AC-LR | [`eap225/`](eap225/README.md) |
+| Linksys **MR8300**, a Wi-Fi router | a **Gateway Max** and an **Access Point XG**, both in one box | [`mr8300/`](mr8300/README.md) |
 
 - **On the switches**, IOS stays as it is. The agent is a script beside it, and nothing changes on your ports until you allow it.
 - **On the access points**, OpenWrt takes the place of TP-Link's firmware. One button on the page puts [TP-Link's firmware back](eap245/README.md#back-to-tp-links-firmware).
 - **On the router**, OpenWrt takes the place of Linksys's firmware. You can [test it behind your present gateway](mr8300/README.md#b-test-it-first), and it can
   [take over the settings of a USG](mr8300/README.md#c-take-over-from-your-gateway) before you move the cables.
+
+## What was tested
+
+**Real** = on the device itself, in a home network, by the maker of this project. **Simulated** = a pretend device, or its software in a virtual machine, with a real UniFi Network 10.6. **-** = not tested, or not
+there. New versions are first tried in the simulation, and not every one on a real device.
+
+| | 2960X-48LPS-L | other 2960 | 3650 | EAP245 v3 | EAP245 v1, EAP225 | MR8300 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Install | **real** | simulated | simulated | **real** | first start simulated | **real** |
+| Found by UniFi, and adopted | **real** | simulated | simulated | **real** | simulated | **real** |
+| Its web page | **real**; the last repair (2.6.3) simulated | simulated | simulated | **real** | simulated | **real** |
+| Ports and VLANs from UniFi | **real** | simulated | simulated | - | - | **real** |
+| PoE from UniFi | simulated | simulated | simulated | - | - | - |
+| Wi-Fi networks from UniFi | - | - | - | **real** | simulated | simulated |
+| Internet and DHCP; taking over from a USG | - | - | - | - | - | **real** |
+| WireGuard, with traffic through the tunnel | - | - | - | - | - | simulated |
+| Offered as mesh parent in UniFi | - | - | - | simulated | simulated | simulated |
+| Message in UniFi when the internet is gone | - | - | - | - | - | simulated |
+| Recognised by the WiFiman app | no ([why](#good-to-know)) | no | no | simulated | simulated | simulated |
+| Update from its own page or by hand | **real**, by hand | simulated | simulated | simulated | simulated | **real** |
+| Update with UniFi's button | simulated | simulated | simulated | simulated | simulated | simulated |
+| Works on while the UniFi server is off | simulated | simulated | simulated | simulated | simulated | simulated |
+
+Read the *Status* in the guide of your device, begin with one that you can do without for a while, and keep the way back at hand that the guide describes. Did you try one? Tell it in an issue, also when it works.
 
 ## Install
 
@@ -55,7 +79,19 @@ On a switch that it does not know it changes nothing, unless you say so.
 
 ## Updates
 
-Every device can update itself from this repository. **You choose how**, for each device, on its own web page under **Settings, Updates**:
+Every device looks for new versions by itself. It installs them when **you** press the button, or **automatically** when you choose that; and [by hand](#by-hand-without-internet) always works too. This repository is all there is: no server and no account.
+
+```mermaid
+flowchart LR
+  A[New files in dist/<br>and their line in versions.txt] --> B[Your device reads<br>that list, a few times a day]
+  B --> C{Newer than<br>its own?}
+  C -- no --> D[Nothing happens]
+  C -- yes --> E[Its web page says so, and<br>UniFi shows Update]
+  E --> F[You press the button, or<br>it installs by itself at night]
+  F --> G[It downloads the file, compares<br>size and hash, and installs it]
+```
+
+**You choose how**, for each device, on its own web page under **Settings, Updates**:
 
 | Choice | What it does | Who starts an update |
 | --- | --- | --- |
@@ -69,6 +105,8 @@ During an update a switch goes on working; an access point restarts, and its Wi-
 
 - **On the web page:** *Settings* on a switch, *Firmware* on an access point and the MR8300. **Check now** looks at once, **Update** installs.
 - **In UniFi:** *UniFi Devices*, click *Update Available* at the device. UniFi names a version of Ubiquiti there; what is installed is always the one from here.
+  - **There is a newer version here:** the device installs that one. Does it not work at once, for example because the internet is gone for a moment, then it tries again some minutes later.
+  - **There is none, and UniFi offers one of Ubiquiti's own:** the device tells UniFi that it has it, and changes nothing. Ubiquiti's firmware is never downloaded; it does not fit.
 
 ### Automatic
 
@@ -121,6 +159,8 @@ You may switch the UniFi server off whenever you like, every night for example. 
 
 - **Not made, endorsed or supported by Ubiquiti, Cisco, TP-Link, Linksys or OpenWrt.** Their names are only used to say what this works with. A new version of UniFi can
   break it at any time. Do not ask them for help with a device that runs this.
+- **WiFiman** knows the access points and the MR8300 by their UniFi names. The Catalysts it calls Cisco: they would have to answer a question of WiFiman (UDP port 10001), and neither the scripts of a 2960 nor the
+  Guest Shell of a 3650 can listen on the address of the switch. In UniFi itself they are right.
 - **No warranty.** Installing other firmware can make an access point or a router useless, and may end its warranty. A wrong setting can cut you off from a switch.
 - **No software of Ubiquiti, Cisco, TP-Link or Linksys is in this repository**, and none is needed. For the way back, an access point downloads TP-Link's firmware from
   TP-Link's own server, when you press that button.
