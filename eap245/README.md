@@ -117,6 +117,11 @@ Does not work: DFS events, the debug terminal, WPA3 Enterprise.
 This works between these access points, a [Linksys MR8300](../mr8300/README.md) as parent, and UniFi's own. As far as possible: *Transmit Power* on **High** or **Auto**, *Channel* on **Auto**, and 40 MHz in place of 80 on 5 GHz.
 The access point then sends as strong as the law of your country allows on that channel, and not more. It leaves out the channels with radar, so for the longest distance on 5 GHz the MR8300 is the better parent.
 
+**It finds no mesh, while the parent is on?** Look at *Overview* on the page of this access point, at **Mesh**: from 1.1.5 on it says what it does hear.
+- *It hears your router ..., but not its mesh*: the parent sends on a channel with radar (52 to 144), where this access point may only listen, and a parent with older software hides the name of the mesh. Update the parent: an MR8300 to
+  **1.0.7** or newer. Until then, put its 5 GHz channels in UniFi on 36, 40, 44 or 48.
+- *It hears nothing*: too far, or 5 GHz is not there yet. On channels with radar the parent first has to listen, for one minute or ten after each start.
+
 ## Wireless bridge for a switch
 For a switch with no good cable to the router. The access point broadcasts no Wi-Fi. It only receives, over the mesh, and gives **all VLANs** to the switch, also those without a Wi-Fi network.
 
@@ -134,7 +139,7 @@ The page then shows, under *Overview*, which way the data goes, to which access 
 
 - **The mesh goes first**, also with the powerline in port 1. Port 1 only carries data while the mesh is gone, and never at the same time: that would be a loop.
 - While the mesh works, the data side of port 1 **sleeps**: the light of the powerline adapter for that cable goes off. The power stays on.
-- The mesh gone: port 1 wakes up and takes over in about 10 seconds. A powerline adapter that went to sleep itself can add to that. The mesh back: the access point waits until that is stable for 10 seconds, longer if it keeps falling away, and goes back.
+- The mesh gone: port 1 wakes up and takes over in about 10 seconds. A powerline adapter that went to sleep itself can add to that. The mesh back: the access point waits until that is stable for 10 seconds, longer if it keeps falling away, and goes back by itself. It keeps looking for the mesh all the time, also after days.
 - **Try port 1** on the page sends everything over port 1 for a minute and says whether the router answers there.
 - Does the switch still have another cable to the router? Then the mesh waits, for that would be a loop as well. The page says so.
 - **Other access points on that switch** work as with any cable: connect them to a trunk port of the switch (native VLAN 1), and they broadcast the Wi-Fi networks that UniFi gives them, on every VLAN. Switch *Meshing* off for them in UniFi, for they have a cable.

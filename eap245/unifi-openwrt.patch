@@ -3034,7 +3034,7 @@ index 0000000..baabd9f
 +	}
 +}
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 6d86732..a2cc6ac 100644
+index 6d86732..e4f0bbb 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -13,15 +13,42 @@ import (
@@ -3081,7 +3081,7 @@ index 6d86732..a2cc6ac 100644
  	done
  	return 1
  }
-@@ -37,7 +64,47 @@ drop() {
+@@ -37,7 +64,63 @@ drop() {
  	uci -q delete wireless.$STA; uci commit wireless; wifi reload
  	logger -t unifi-mesh "$1: wireless uplink removed"
  }
@@ -3092,6 +3092,21 @@ index 6d86732..a2cc6ac 100644
 +	uci -q delete wireless.$AP; uci commit wireless; wifi reload
 +	logger -t unifi-mesh "$1: no longer offered to other APs"
 +}
++# The name of the mesh is hidden, but not on a channel with radar (52 to 144): there an AP that looks for
++# a parent may only listen, not ask, so it would never find a hidden one. Many cards leave it at that.
++veil() { # radio -> hidden or not
++	local i c
++	i=$(ubus call network.wireless status 2>/dev/null | jsonfilter -e "@['$1'].interfaces[*].ifname" 2>/dev/null | head -n 1)
++	[ -n "$i" ] && c=$(iw dev "$i" info 2>/dev/null | sed -n 's/^[[:space:]]*channel \([0-9]*\) .*/\1/p')
++	[ -n "$c" ] || c=$(uci -q get wireless.$1.channel)
++	case "$c" in
++	''|*[!0-9]*) c=$(uci -q get wireless.$AP.hidden); echo ${c:-1} ;;
++	*) [ "$c" -ge 52 ] && [ "$c" -le 144 ] && echo 0 || echo 1 ;;
++	esac
++}
++veils() { # section, radio: as it should be now?
++	[ -z "$2" ] || [ "$(uci -q get wireless.$1.hidden)" = "$(veil "$2")" ]
++}
 +serve() {
 +	uci -q delete wireless.$AP
 +	uci batch <<UCI
@@ -3100,7 +3115,7 @@ index 6d86732..a2cc6ac 100644
 +set wireless.$AP.mode='ap'
 +set wireless.$AP.network='lan'
 +set wireless.$AP.ssid='$MESH_SSID'
-+set wireless.$AP.hidden='1'
++set wireless.$AP.hidden='$(veil "$MESH_RADIO")'
 +set wireless.$AP.encryption='psk2+ccmp'
 +set wireless.$AP.key='$MESH_PSK'
 +set wireless.$AP.wds='1'
@@ -3116,7 +3131,8 @@ index 6d86732..a2cc6ac 100644
 +	if [ "$1" = 1 ]; then
 +		none=0 have=$((have + 1))
 +		[ $have -ge 5 ] || return
-+		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] || serve
++		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] &&
++			{ [ $((have % 15)) != 0 ] || veils $AP "$MESH_RADIO"; } || serve
 +	else
 +		have=0 none=$((none + 1))
 +		[ $none -ge 3 ] && unserve "no uplink"
@@ -3129,7 +3145,7 @@ index 6d86732..a2cc6ac 100644
  	uci batch <<UCI
  set wireless.$STA=wifi-iface
  set wireless.$STA.device='$MESH_RADIO'
-@@ -51,8 +118,203 @@ UCI
+@@ -51,8 +134,203 @@ UCI
  	# Mesh Parent (mesh.serial1/2): accept only the chosen parents' BSSIDs
  	for a in $MESH_ACCEPT; do uci add_list wireless.$STA.bssid_whitelist="$a"; done
  	uci commit wireless; wifi reload
@@ -3189,11 +3205,11 @@ index 6d86732..a2cc6ac 100644
 +first() { # open, shut: the first socket, now
 +	[ -n "$SW" ] || return 0
 +	[ "$1" = open ] && [ -z "$NONFT" ] && wake && chip "$CPU $IN $OUT" || chip "$CPU $OUT"
-+}
+ }
 +atstart() { # the same for the next start of the AP
 +	[ -n "$SW" ] && [ "$(uci -q get network.@switch_vlan[0].ports)" = "$1" ] || return 1
 +	uci set network.@switch_vlan[0].ports="$2"; uci commit network
- }
++}
 +air() {
 +	nft delete table bridge unifi_air 2>/dev/null
 +	[ "$1" = open ] && return 0
@@ -3266,7 +3282,7 @@ index 6d86732..a2cc6ac 100644
 +			up=$((up + 1)) down=0 tries=0
 +		else
 +			up=0 down=$((down + 1)) tries=$((tries + 1))
-+			[ $((tries % 600)) = 599 ] && [ -s "$C" ] && join "bridge, not associated for 10 minutes"
++			[ $((tries % 300)) = 120 ] && [ -s "$C" ] && { drop "bridge, not connected for a while"; sleep 3; join "bridge"; }
 +		fi
 +		since=$((since + 1))
 +		case $WAY in
@@ -3334,7 +3350,7 @@ index 6d86732..a2cc6ac 100644
  meshing && wired && drop "wired uplink back"
  lost=0
  down=0
-@@ -62,17 +324,24 @@ while :; do
+@@ -62,17 +340,24 @@ while :; do
  	if [ ! -s "$C" ]; then
  		lost=0 down=0 wait=60
  		meshing && drop "meshing off"
@@ -3361,7 +3377,7 @@ index 6d86732..a2cc6ac 100644
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
  		# the AP waiting for the uplink, the uplink's scans return nothing, and
-@@ -82,7 +351,7 @@ while :; do
+@@ -82,7 +367,7 @@ while :; do
  		# every 80 s for as long as it lasts. So each failed try doubles the
  		# wait, up to 10 minutes; an uplink that associates, a cable or
  		# meshing switched off start it at 60 s again.
@@ -3370,7 +3386,7 @@ index 6d86732..a2cc6ac 100644
  			down=$((down + 1))
  			if [ $down -ge $wait ]; then
  				drop "not associated for $wait s"
-@@ -121,10 +390,12 @@ func MeshAccept(serials ...string) []string {
+@@ -121,10 +406,12 @@ func MeshAccept(serials ...string) []string {
  
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
@@ -3386,7 +3402,7 @@ index 6d86732..a2cc6ac 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -132,10 +403,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
+@@ -132,10 +419,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
  			return fmt.Errorf("mesh ssid/psk with characters this AP will not put in a config")
  		}
  	}
@@ -3401,7 +3417,7 @@ index 6d86732..a2cc6ac 100644
  	script := `set -e
  mkdir -p /etc/unifi-openwrt
  umask 077
-@@ -145,11 +419,15 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
+@@ -145,11 +435,15 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
  cat > /etc/unifi-openwrt/mesh.sh.new <<'SCRIPT'
  ` + meshScript + `SCRIPT
  chmod 755 /etc/unifi-openwrt/mesh.sh.new
@@ -5889,10 +5905,10 @@ index 0000000..3cdcae3
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..1d947e1
+index 0000000..37f54cb
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,520 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -6258,8 +6274,10 @@ index 0000000..1d947e1
 + $('#wtitle').textContent=br.on?'Wireless bridge':'Mesh';$('#wnow').textContent=br.on?now:'This access point has no cable. It is on your network over the mesh.'
 + $('#wtry').hidden=!(br.on&&two&&br.way=='air')
 + const good=d=>d>=-60?'strong':d>=-70?'good':d>=-78?'weak':'very weak'
++ const lost=h=>!h?'It searches all the time, and hears nothing of your router on 5 GHz. The Wi-Fi of the router or access point must be on, with Mesh Parent in UniFi.':h.mesh?'It hears the mesh at '+h.signal+' dBm, '+good(h.signal)+', on channel '+h.channel+', and tries to connect.':
++  'It hears your router at '+h.signal+' dBm, '+good(h.signal)+', on channel '+h.channel+', but not its mesh. '+(h.channel>=52&&h.channel<=144?'A Linksys MR8300 with a version before 1.0.7 hides it on this channel: update the router.':'Turn on Mesh Parent for the router in UniFi.')
 + const list=[['Mesh',l?(l.router?'Your router'+(s.gateway?', '+s.gateway:''):'Access point '+l.mac):'No mesh found',br.on?br.way=='air'?'In use':l?br.trying?'Waits':'Ready':'':'In use',
-+  l?['Signal '+l.signal+' dBm, '+good(l.signal),l.channel?'channel '+l.channel+(l.width?', '+l.width+' MHz':''):'',l.tx?'sends '+l.tx+' and receives '+l.rx+' Mbps':'',l.since?'connected for '+span(l.since):''].filter(x=>x).join(' · '):'The Wi-Fi of the router or access point must be on, with Mesh Parent in UniFi.']]
++  l?['Signal '+l.signal+' dBm, '+good(l.signal),l.channel?'channel '+l.channel+(l.width?', '+l.width+' MHz':''):'',l.tx?'sends '+l.tx+' and receives '+l.rx+' Mbps':'',l.since?'connected for '+span(l.since):''].filter(x=>x).join(' · '):lost(br.heard)]]
 + if(br.on&&two){const [a,b]=jacks
 +  list.push(['Port 1',br.asleep?br.asleep=='up'?'Connected, asleep':'Nothing connected when it was last awake':a.up?'Connected, '+gbps(a):'Nothing connected',br.way=='cable'?'In use':a.up||br.asleep=='up'?'Reserve':'',
 +   br.way=='cable'&&br.reach=='no'?'The router does not answer here. Is the powerline adapter connected at the other end too?':br.way=='cable'&&br.reach=='yes'?'The router answers here.':'For the power and the powerline. It wakes up and takes over when the mesh is gone.'],
@@ -6865,10 +6883,10 @@ index 0000000..edce1b6
 +}
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
 new file mode 100644
-index 0000000..a2a1e91
+index 0000000..075fb97
 --- /dev/null
 +++ b/internal/webui/webui.go
-@@ -0,0 +1,959 @@
+@@ -0,0 +1,1005 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package webui is the access point's own page: what it is doing, which
@@ -7400,8 +7418,54 @@ index 0000000..a2a1e91
 +			out["link"] = l
 +			break
 +		}
++		// no link: does it hear anything of its parent?
++		scan, _ := s.Run("iw", "dev", i, "scan", "dump")
++		if h := hears(string(scan), s.uci("wireless.unifi_mesh.ssid"), macOf(s.read("/proc/net/arp"), gateway)); h != nil {
++			out["heard"] = h
++		}
 +	}
 +	return out
++}
++
++// bridgeHeard is the strongest a mesh parent is heard while there is no link.
++type bridgeHeard struct {
++	Mesh    bool `json:"mesh"` // its mesh, by name; else only the router's other networks
++	Signal  int  `json:"signal"`
++	Channel int  `json:"channel"`
++}
++
++var (
++	reBSS    = regexp.MustCompile(`(?m)^BSS ([0-9a-f:]{17})`)
++	reSignal = regexp.MustCompile(`(?m)^\s*signal: (-?\d+)`)
++	reFreq   = regexp.MustCompile(`(?m)^\s*freq: (\d+)`)
++	reSSID   = regexp.MustCompile(`(?m)^\s*SSID: (.*)$`)
++)
++
++func hears(scan, mesh, router string) *bridgeHeard {
++	var best *bridgeHeard
++	at := reBSS.FindAllStringSubmatchIndex(scan, -1)
++	for n, m := range at {
++		end := len(scan)
++		if n+1 < len(at) {
++			end = at[n+1][0]
++		}
++		part, mac := scan[m[0]:end], scan[m[2]:m[3]]
++		num := func(re *regexp.Regexp) (v int) {
++			if m := re.FindStringSubmatch(part); m != nil {
++				v, _ = strconv.Atoi(m[1])
++			}
++			return
++		}
++		ssid := reSSID.FindStringSubmatch(part)
++		h := bridgeHeard{ssid != nil && mesh != "" && ssid[1] == mesh, num(reSignal), (num(reFreq) - 5000) / 5}
++		if !h.Mesh && !near(mac, router) || h.Signal == 0 || h.Channel < 30 {
++			continue
++		}
++		if best == nil || h.Mesh && !best.Mesh || h.Mesh == best.Mesh && h.Signal > best.Signal {
++			best = &h
++		}
++	}
++	return best
 +}
 +
 +var (
@@ -7830,10 +7894,10 @@ index 0000000..a2a1e91
 +}
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
 new file mode 100644
-index 0000000..6a9b093
+index 0000000..246fc18
 --- /dev/null
 +++ b/internal/webui/webui_test.go
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,651 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -7856,6 +7920,7 @@ index 0000000..6a9b093
 +	"net/http/httptest"
 +	"os"
 +	"path/filepath"
++	"reflect"
 +	"strings"
 +	"sync"
 +	"testing"
@@ -8463,6 +8528,25 @@ index 0000000..6a9b093
 +	}
 +	if near("24:f5:a2:00:00:12", "24:f5:a3:00:00:11") || near("", "") {
 +		t.Error("near")
++	}
++}
++
++func TestHears(t *testing.T) {
++	bss := func(mac, freq, signal, ssid string) string {
++		return "BSS " + mac + "(on phy0-sta0)\n\tfreq: " + freq + "\n\tsignal: " + signal + " dBm\n\tSSID: " + ssid + "\n"
++	}
++	router := "24:f5:a2:00:00:11"
++	other := bss("aa:bb:cc:00:00:01", "5180.0", "-30.00", "neighbour")
++	home := bss("24:f5:a2:00:00:13", "5500.0", "-61.00", "Home")
++	hidden := bss("26:f5:a2:00:00:13", "5500.0", "-60.00", "")
++	mesh := bss("26:f5:a2:00:00:12", "5180.0", "-75.00", "vwire-1")
++	for i, c := range []struct {
++		scan string
++		want *bridgeHeard
++	}{{other, nil}, {"", nil}, {other + home + hidden, &bridgeHeard{false, -60, 100}}, {home + mesh + other, &bridgeHeard{true, -75, 36}}} {
++		if got := hears(c.scan, "vwire-1", router); !reflect.DeepEqual(got, c.want) {
++			t.Errorf("%d: %+v", i, got)
++		}
 +	}
 +}
 diff --git a/packaging/files/etc/config/unifi-openwrt b/packaging/files/etc/config/unifi-openwrt

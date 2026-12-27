@@ -119,6 +119,7 @@ What you change about these networks in UniFi has no effect on the router.
 
 **As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
 5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm. After a start such a channel first has to listen for radar, for one minute or ten.
+On those channels the name of the mesh is visible, as a network `vwire-` with a row of letters and digits. That has to be so: there an access point may only listen, and it would not find a hidden name. Nobody can join it without the key, which UniFi made and only your access points have.
 A narrower channel (40 MHz in place of 80) reaches further and is slower. More power than the law allows is not possible, on purpose.
 
 **The WiFiman app** and other programs that look for UniFi devices get the answer *Gateway Max*, from 1.0.4 on. Before, WiFiman went by the maker of the MAC address and called it a Belkin router.
@@ -246,6 +247,7 @@ Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first t
   controller was away for a moment. After the update they come back by themselves. A 5 GHz network can take one to ten minutes after a start: on many channels the law wants the radio to listen for radar first.
 - **UniFi does not offer the Access Point XG as a mesh parent, or an access point meshes to another one.** Update to 1.0.4 or newer, and follow *Meshing* in [part D](#d-adopt), also the step that turns *Mesh Parent* off and on.
   Does an access point stay with its old parent? Restart it: it looks for a parent when it starts.
+- **An access point finds no mesh any more, while it worked before.** Update to 1.0.7 or newer. Older versions hid the name of the mesh, also on the channels with radar (52 to 144), where access points then cannot find it. With *Channel* on Auto the router takes those channels, because they reach furthest.
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** with SSH, after you put it in the place of the old gateway: that is right, it is another device on that address. On your computer: `ssh-keygen -R <address>`.
 - **A web browser warns about the certificate of your controller.** The MR8300 does not check that certificate when the controller has a private address (10.x, 172.16 to 31, 192.168.x), because it is one that the controller made
   itself. Read the settings only in a network that you trust.

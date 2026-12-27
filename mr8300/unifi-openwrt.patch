@@ -641,7 +641,7 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index a2cc6ac..72baf44 100644
+index e4f0bbb..cb96e60 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -41,7 +41,23 @@ socket() {
@@ -668,7 +668,7 @@ index a2cc6ac..72baf44 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -67,24 +83,31 @@ drop() {
+@@ -67,8 +83,11 @@ drop() {
  serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
  unserve() {
  	serving || return 0
@@ -681,6 +681,11 @@ index a2cc6ac..72baf44 100644
 +	uci commit wireless; wifi reload
  	logger -t unifi-mesh "$1: no longer offered to other APs"
  }
+ # The name of the mesh is hidden, but not on a channel with radar (52 to 144): there an AP that looks for
+@@ -86,20 +105,24 @@ veil() { # radio -> hidden or not
+ veils() { # section, radio: as it should be now?
+ 	[ -z "$2" ] || [ "$(uci -q get wireless.$1.hidden)" = "$(veil "$2")" ]
+ }
 -serve() {
 -	uci -q delete wireless.$AP
 +sender() { # section, radio
@@ -690,7 +695,7 @@ index a2cc6ac..72baf44 100644
 -set wireless.$AP.mode='ap'
 -set wireless.$AP.network='lan'
 -set wireless.$AP.ssid='$MESH_SSID'
--set wireless.$AP.hidden='1'
+-set wireless.$AP.hidden='$(veil "$MESH_RADIO")'
 -set wireless.$AP.encryption='psk2+ccmp'
 -set wireless.$AP.key='$MESH_PSK'
 -set wireless.$AP.wds='1'
@@ -700,7 +705,7 @@ index a2cc6ac..72baf44 100644
 +set wireless.$1.mode='ap'
 +set wireless.$1.network='lan'
 +set wireless.$1.ssid='$MESH_SSID'
-+set wireless.$1.hidden='1'
++set wireless.$1.hidden='$(veil "$2")'
 +set wireless.$1.encryption='psk2+ccmp'
 +set wireless.$1.key='$MESH_PSK'
 +set wireless.$1.wds='1'
@@ -714,17 +719,17 @@ index a2cc6ac..72baf44 100644
  	uci commit wireless; wifi reload
  	logger -t unifi-mesh "offering the mesh to other APs"
  }
-@@ -95,7 +118,8 @@ offer() {
- 	if [ "$1" = 1 ]; then
+@@ -111,7 +134,8 @@ offer() {
  		none=0 have=$((have + 1))
  		[ $have -ge 5 ] || return
--		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] || serve
-+		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] &&
-+			[ "$(uci -q get wireless.${AP}2.device)" = "$MESH_ALSO" ] || serve
+ 		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] &&
+-			{ [ $((have % 15)) != 0 ] || veils $AP "$MESH_RADIO"; } || serve
++			[ "$(uci -q get wireless.${AP}2.device)" = "$MESH_ALSO" ] &&
++			{ [ $((have % 15)) != 0 ] || { veils $AP "$MESH_RADIO" && veils ${AP}2 "$MESH_ALSO"; }; } || serve
  	else
  		have=0 none=$((none + 1))
  		[ $none -ge 3 ] && unserve "no uplink"
-@@ -330,8 +354,9 @@ while :; do
+@@ -346,8 +370,9 @@ while :; do
  		sleep 5
  		continue
  	fi
@@ -736,7 +741,7 @@ index a2cc6ac..72baf44 100644
  	if wired; then
  		lost=0 down=0 wait=60
  		meshing && drop "wired uplink back"
-@@ -391,11 +416,12 @@ func MeshAccept(serials ...string) []string {
+@@ -407,11 +432,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -753,7 +758,7 @@ index a2cc6ac..72baf44 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -406,10 +432,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -422,10 +448,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}
@@ -1663,10 +1668,10 @@ index 0000000..5b37321
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index 1d947e1..145a89a 100644
+index 37f54cb..05e3b9a 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
-@@ -428,7 +428,7 @@ async function updates(u){
+@@ -430,7 +430,7 @@ async function updates(u){
   $('#updates').hidden=$('#ucard').hidden=!known
   $('#offer').hidden=!n;if(n){$('#oname').textContent='Version '+n.version+' is available';$('#onews').textContent=n.news}
   $('#uname').textContent=n?'Version '+n.version+' is available':u.mode=='off'?'Updates are off':'Software updates'
@@ -1675,7 +1680,7 @@ index 1d947e1..145a89a 100644
    'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
   $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
   if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
-@@ -439,7 +439,7 @@ async function updates(u){
+@@ -441,7 +441,7 @@ async function updates(u){
   $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
   $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
   clearTimeout(fast)
@@ -1684,7 +1689,7 @@ index 1d947e1..145a89a 100644
   if(d.what)fast=setTimeout(updates,1200)
  }
  $('#oshow').onclick=()=>show('firmware')
-@@ -456,7 +456,7 @@ $('#sgo').onclick=async()=>{
+@@ -458,7 +458,7 @@ $('#sgo').onclick=async()=>{
   $('#serr').hidden=true;$('#sgo').disabled=true
   try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
  }
@@ -1693,7 +1698,7 @@ index 1d947e1..145a89a 100644
  
  // firmware
  const drop=$('#drop')
-@@ -496,7 +496,7 @@ $('#install').onclick=async()=>{
+@@ -498,7 +498,7 @@ $('#install').onclick=async()=>{
   }catch(e){bad(e.message)}
   $('#install').disabled=false
  }
@@ -1702,7 +1707,7 @@ index 1d947e1..145a89a 100644
   clearInterval(timer);reset()
   $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
   const t0=Date.now(),bar=$('#wbar i')
-@@ -506,6 +506,9 @@ function wait(title,text,secs,leave){
+@@ -508,6 +508,9 @@ function wait(title,text,secs,leave){
    bar.style.width=Math.min(100,100*s/secs)+'%'
    if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
    if(s<8)return
@@ -1793,7 +1798,7 @@ index edce1b6..592c2b1 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index a2a1e91..3de1a3c 100644
+index 075fb97..d30baa1 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -50,7 +50,7 @@ const (
@@ -1869,7 +1874,7 @@ index a2a1e91..3de1a3c 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -626,7 +648,11 @@ func (s *Server) state() (st struct {
+@@ -672,7 +694,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -1882,7 +1887,7 @@ index a2a1e91..3de1a3c 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -812,6 +838,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -858,6 +884,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -1894,7 +1899,7 @@ index a2a1e91..3de1a3c 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -911,7 +942,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -957,7 +988,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {
@@ -1903,7 +1908,7 @@ index a2a1e91..3de1a3c 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
-@@ -927,7 +958,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -973,7 +1004,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  // network and this program.
  func (s *Server) flash(args ...string) error {
  	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))
@@ -1919,10 +1924,10 @@ index a2a1e91..3de1a3c 100644
  	}
  	s.mu.Lock()
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
-index 6a9b093..314b69a 100644
+index 246fc18..6c03d3c 100644
 --- a/internal/webui/webui_test.go
 +++ b/internal/webui/webui_test.go
-@@ -388,6 +388,40 @@ func (a *ap) ran(what string) bool {
+@@ -389,6 +389,40 @@ func (a *ap) ran(what string) bool {
  	return strings.Contains(strings.Join(a.runs, "\n"), what)
  }
  
