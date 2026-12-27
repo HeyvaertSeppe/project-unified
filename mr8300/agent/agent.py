@@ -853,6 +853,8 @@ class Agent:
             self.interval = 10
             self.work()
             try:
+                if self.stats.strays():
+                    LOG.warning("a DHCPv6 client of before was still there, and kept IPv6 off: stopped")
                 if self.s["takeover"] != "armed":       # else UniFi can wait: the cable is what counts now
                     self.cycle()
             except Exception:

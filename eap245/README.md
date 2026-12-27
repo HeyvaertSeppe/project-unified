@@ -147,12 +147,13 @@ The page then shows, under *Overview*, which way the data goes, to which access 
 - **Try port 1** on the page sends everything over port 1 for a minute and says whether the router answers there.
 - Does the switch still have another cable to the router? Then the mesh waits, for that would be a loop as well. The page says so.
 - **Other access points on that switch** work as with any cable: connect them to a trunk port of the switch (native VLAN 1), and they broadcast the Wi-Fi networks that UniFi gives them, on every VLAN. Switch *Meshing* off for them in UniFi, for they have a cable.
+- **VLANs over the mesh** need version **1.1.7** here and **1.0.13** on an MR8300. The Wi-Fi chips of both lose the usual tag of a VLAN (802.1Q) without a word: only the default network came through. Now the tags are 802.1ad on the air, and as they were on the cable. With an access point of Ubiquiti as mesh parent the VLANs may still stay away; the default network always works.
 - On a Catalyst by hand, the port to the access point: `switchport mode trunk`, and no `switchport trunk allowed vlan` line that leaves VLANs out.
 - An access point with **one** socket (EAP225, EAP245 v1) can do it too, with PoE from the switch or an injector, but without a reserve.
 - By SSH: `unifi bridge`, `unifi bridge on`, `unifi bridge off`, `unifi bridge try`. Turning it off brings the Wi-Fi networks back. After that both sockets are joined again, so take one of the two cables out first.
 
 > Tested on a virtual EAP245 v3 with this software, simulated radios, a virtual [MR8300](../mr8300/README.md) as router and a real UniFi Network: three VLANs at once, one of them without Wi-Fi, a pretend access point with clients in two VLANs behind the switch, the mesh falling away
-> and coming back, a second cable, a restart. The radio, the distance and the real switch chip have not been tried yet: use *Try port 1* once, and take the mesh parent off its power once, before you rely on it.
+> and coming back, a second cable, a restart. On a real EAP245 v3 with a real MR8300 and a Catalyst behind it: the mesh, the VLANs over it, and port 1 as the reserve. The distance is up to your house: use *Try port 1* once, and take the mesh parent off its power once, before you rely on it.
 
 ## WiFiman
 

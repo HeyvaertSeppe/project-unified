@@ -279,6 +279,8 @@ Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first t
   Does an access point stay with its old parent? Restart it: it looks for a parent when it starts.
 - **An access point finds no mesh any more, while it worked before.** Update to **1.0.12** or newer. Versions 1.0.6 to 1.0.11 stopped offering the mesh as soon as an access point had connected to it, and looked for a mesh themselves. Older versions hid the name of the mesh (up to 1.0.6 on every channel, 1.0.7 on some), and offered none when UniFi had not passed on *Mesh Parent*.
   If the mesh falls off the air, the router starts that radio again by itself, within two minutes.
+- **Over the mesh only the default network works, not the other VLANs.** Update this router to **1.0.13**, and the access point (EAP245, EAP225) to **1.1.7** or newer. Both are needed.
+- **IPv6 does not come up, and the log says `wan6` is *down* and *setting up* again and again.** A former DHCPv6 program was still there. From 1.0.13 on the router stops that one itself.
 - **An update stays at *Looking for the newest version*.** The download stopped halfway, and up to 1.0.10 the router then waits for a quarter of an hour. Restart the router and update again, or install it by hand with SSH, as above. From 1.0.11 on it tries again by itself.
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** with SSH, after you put it in the place of the old gateway: that is right, it is another device on that address. On your computer: `ssh-keygen -R <address>`.
 - **A web browser warns about the certificate of your controller.** The MR8300 does not check that certificate when the controller has a private address (10.x, 172.16 to 31, 192.168.x), because it is one that the controller made

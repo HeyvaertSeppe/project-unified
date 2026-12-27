@@ -534,6 +534,18 @@ class Mr8300(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             apply.run(["sleep", "5"], timeout=0.2, check=True)
 
+    def test_old_dhcpv6_client_goes(self):
+        import signal
+        with tempfile.TemporaryDirectory() as d:
+            for pid, name, parent in ((3700, "odhcp6c", 1), (11613, "odhcp6c", 2100), (900, "/sbin/procd", 1), (4000, "/usr/sbin/odhcp6c", 1)):
+                os.mkdir("%s/%d" % (d, pid))
+                open("%s/%d/cmdline" % (d, pid), "w").write(name + "\0-s\0/lib/netifd/dhcpv6.script\0wan\0")
+                open("%s/%d/status" % (d, pid), "w").write("Name:\tx\nPPid:\t%d\nUid:\t0\n" % parent)
+            os.mkdir(d + "/net")
+            done = []
+            self.assertEqual(sorted(stats.Stats.strays(d, lambda p, s: done.append((p, s)))), [3700, 4000])
+            self.assertEqual(sorted(done), [(3700, signal.SIGTERM), (4000, signal.SIGTERM)])
+
     def test_firewall_lets_answers_in(self):
         fw = [v for k, v in apply.build(self.sent(1, 2), ports())[0].items() if k.endswith("firewall-safe.nft")][0]
         chain = fw[fw.index("chain input {"):]

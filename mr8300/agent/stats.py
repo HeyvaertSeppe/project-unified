@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import signal
 import subprocess
 import time
 
@@ -119,6 +120,21 @@ class Stats:
         dns = [d for d in (w.get("dns-server") or [])]
         return {"up": bool(w.get("up")) and bool(a), "ip": a.get("address", ""), "mask": a.get("mask", 32), "gateways": gw,
                 "dns": dns, "uptime": w.get("uptime", 0) if w.get("up") else 0, "v6": v6, "device": w.get("l3_device", "")}
+
+    @staticmethod
+    def strays(proc="/proc", end=os.kill):
+        """A DHCPv6 client whose netifd is gone (then procd is its parent) goes on, and keeps the name that the client of
+        the new netifd needs: that one stops at once and is started again, several times a second. So the old one has to go."""
+        gone = []
+        for d in os.listdir(proc):
+            if d.isdigit() and read("%s/%s/cmdline" % (proc, d)).split("\0")[0].split("/")[-1] == "odhcp6c" and \
+                    re.search(r"(?m)^PPid:\s*1$", read("%s/%s/status" % (proc, d))):
+                try:
+                    end(int(d), signal.SIGTERM)
+                    gone.append(int(d))
+                except OSError:
+                    pass
+        return gone
 
     def route(self, ip):
         """The device through which this address is reached."""
