@@ -198,7 +198,7 @@ Only when OpenWrt itself changes, which is rare, the router restarts, and then i
 
     mkdir -p /tmp/live && cd /tmp/live && wget -qO- https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/mr8300/mr8300-live.tgz | tar -xz && sh live.sh
 
-It says `version 1.0.5 runs` after about half a minute. A version older than 1.0.4 refuses it, and changes nothing: use *Update* there.
+It says `version … runs` after about half a minute. A version older than 1.0.4 refuses it, and changes nothing: use *Update* there.
 
  Does UniFi offer a version of Ubiquiti, while there is nothing new here? Then the router says that it has it, and changes nothing. On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates. [How it works, and what it sends](../UPDATES.md).
 

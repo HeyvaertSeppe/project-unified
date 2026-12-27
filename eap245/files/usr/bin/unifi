@@ -14,6 +14,7 @@ case "$1" in
 	echo "unifi auto                               find the controller by itself (that is how it starts)"
 	echo "unifi <IP address of the controller>     use this one, for example in another network"
 	echo "unifi forget                             forget the controller, before another one adopts it"
+	echo "unifi bridge on | off | try                  be a wireless bridge for a switch: only the mesh, no Wi-Fi of its own"
 	echo "unifi log"; exit 0 ;;
 status)
 	url=$(state inform_url); how=$(uci -q get $C.inform_url); h=${url#http://}; h=${h%%[:/]*}
@@ -33,6 +34,21 @@ forget)
 	rm -f $S /etc/unifi-openwrt/state/system_cfg.txt
 	/etc/init.d/unifi-openwrt start
 	echo "Forgotten. It looks for a controller again (unifi status)."; exit 0 ;;
+bridge)
+	case "$2" in
+	on)
+		[ "$(state adopted)" = true ] || { echo "First adopt this access point in UniFi, with a cable."; exit 1; }
+		[ -s /etc/unifi-openwrt/mesh.conf ] || { echo "First turn on Wireless Meshing in UniFi, under Settings, WiFi. Then wait a minute."; exit 1; }
+		uci set $C.bridge=1 ;;
+	off) uci set $C.bridge=0 ;;
+	try)
+		case "$(cat /var/run/unifi-bridge 2>/dev/null)" in air*) ;; *) echo "That works only while the mesh carries the data."; exit 1 ;; esac
+		touch /var/run/unifi-bridge-try
+		echo "All data goes over port 1 for a minute."; exit 0 ;;
+	*) [ "$(uci -q get $C.bridge)" = 1 ] && echo "on: $(cat /var/run/unifi-bridge 2>/dev/null)" || echo off; exit 0 ;;
+	esac
+	uci commit unifi-openwrt; /etc/init.d/unifi-openwrt restart
+	echo "The wireless bridge is $2."; exit 0 ;;
 log) logread -e uow | tail -60; exit 0 ;;
 auto) set_url auto; echo "Done. It looks for the controller now (unifi status)."; exit 0 ;;
 esac

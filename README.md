@@ -43,6 +43,7 @@ there. New versions are first tried in the simulation, and not every one on a re
 | Internet and DHCP; taking over from a USG | - | - | - | - | - | **real** |
 | WireGuard, with traffic through the tunnel | - | - | - | - | - | simulated |
 | Offered as mesh parent in UniFi | - | - | - | simulated | simulated | simulated |
+| Wireless bridge: all VLANs to a switch, powerline as a reserve ([how](eap245/README.md#wireless-bridge-for-a-switch)) | - | - | - | simulated | without the reserve; not tried | - |
 | Message in UniFi when the internet is gone | - | - | - | - | - | simulated |
 | Recognised by the WiFiman app | no ([why](#good-to-know)) | no | no | simulated | simulated | simulated |
 | Update from its own page or by hand | **real**, by hand | simulated | simulated | simulated | simulated | **real** |

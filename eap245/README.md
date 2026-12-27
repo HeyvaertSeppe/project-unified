@@ -100,6 +100,8 @@ Added here (`unifi-openwrt.patch`):
   another one; with a cable, or a mesh link of its own, it serves others. All VLANs go along. As soon as a cable is back the wireless link goes.
   A device on the second socket counts as a cable too, so leave both sockets empty on a meshed access point, and use a power adapter or a
   PoE injector without network. How to choose the parent: [Meshing](#meshing).
+- **Wireless bridge for a switch**: only receives, over the mesh, and gives all VLANs to a switch on its second socket, with a powerline
+  adapter on the first as a reserve ([how](#wireless-bridge-for-a-switch)).
 - **Updates**: UniFi's *Update* button installs the newest version from here ([more](#updates)).
 
 Does not work: DFS events, the debug terminal, WPA3 Enterprise.
@@ -114,6 +116,34 @@ Does not work: DFS events, the debug terminal, WPA3 Enterprise.
 
 This works between these access points, a [Linksys MR8300](../mr8300/README.md) as parent, and UniFi's own. As far as possible: *Transmit Power* on **High** or **Auto**, *Channel* on **Auto**, and 40 MHz in place of 80 on 5 GHz.
 The access point then sends as strong as the law of your country allows on that channel, and not more. It leaves out the channels with radar, so for the longest distance on 5 GHz the MR8300 is the better parent.
+
+## Wireless bridge for a switch
+For a switch with no good cable to the router. The access point broadcasts no Wi-Fi. It only receives, over the mesh, and gives **all VLANs** to the switch, also those without a Wi-Fi network.
+
+```
+router (mesh parent)  ))) 5 GHz (((  EAP245 port 2 ---- trunk port of the switch
+router -- powerline ===== powerline -- PoE injector -- EAP245 port 1   (power + reserve)
+```
+
+1. Adopt it with a cable, and follow steps 1 to 4 of [Meshing](#meshing). Choose the router (or the access point that hears it best) as its parent.
+2. Its page, *Settings*, **Wireless bridge for a switch**: *Turn on*. The Wi-Fi networks go off within a minute.
+3. Take the powerline cable out of the switch and put it in the PoE injector (the *LAN* side). The *PoE* side goes to **port 1** (ETH1) of the access point.
+4. Connect **port 2** (ETH2) to a port of the switch that lets all VLANs through: a trunk, native VLAN 1. In UniFi: *Native VLAN* Default, *Tagged VLAN Management* Allow All.
+
+The page then shows, under *Overview*, which way the data goes, to which access point it is connected, how strong the signal is, what is on both ports, and what happened lately.
+
+- **The mesh goes first**, also with the powerline in port 1. Port 1 only carries data while the mesh is gone, and never at the same time: that would be a loop.
+- While the mesh works, the data side of port 1 **sleeps**: the light of the powerline adapter for that cable goes off. The power stays on.
+- The mesh gone: port 1 wakes up and takes over in about 10 seconds. A powerline adapter that went to sleep itself can add to that. The mesh back: the access point waits until that is stable for 10 seconds, longer if it keeps falling away, and goes back.
+- **Try port 1** on the page sends everything over port 1 for a minute and says whether the router answers there.
+- Does the switch still have another cable to the router? Then the mesh waits, for that would be a loop as well. The page says so.
+- **Other access points on that switch** work as with any cable: connect them to a trunk port of the switch (native VLAN 1), and they broadcast the Wi-Fi networks that UniFi gives them, on every VLAN. Switch *Meshing* off for them in UniFi, for they have a cable.
+- On a Catalyst by hand, the port to the access point: `switchport mode trunk`, and no `switchport trunk allowed vlan` line that leaves VLANs out.
+- An access point with **one** socket (EAP225, EAP245 v1) can do it too, with PoE from the switch or an injector, but without a reserve.
+- By SSH: `unifi bridge`, `unifi bridge on`, `unifi bridge off`, `unifi bridge try`. Turning it off brings the Wi-Fi networks back. After that both sockets are joined again, so take one of the two cables out first.
+
+> Tested on a virtual EAP245 v3 with this software, simulated radios, a virtual [MR8300](../mr8300/README.md) as router and a real UniFi Network: three VLANs at once, one of them without Wi-Fi, a pretend access point with clients in two VLANs behind the switch, the mesh falling away
+> and coming back, a second cable, a restart. The radio, the distance and the real switch chip have not been tried yet: use *Try port 1* once, and take the mesh parent off its power once, before you rely on it.
 
 ## WiFiman
 
