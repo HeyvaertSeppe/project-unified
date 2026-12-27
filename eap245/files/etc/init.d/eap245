@@ -17,6 +17,11 @@ boot() {
 			uci set wireless.$r.disabled=0
 			case "$(uci -q get wireless.$r.country)" in ""|00) uci set wireless.$r.country=BE ;; esac
 		done
+		if [ "$(cat /tmp/sysinfo/board_name)" = tplink,eap245-v3 ]; then	# three antennas; OpenWrt's data for the 5 GHz radio says four
+			for r in radio0 radio1; do
+				[ "$(uci -q get wireless.$r.band)" != 5g ] || { uci set wireless.$r.txantenna=7; uci set wireless.$r.rxantenna=7; }
+			done
+		fi
 		uci commit wireless
 		mkdir -p /etc/unifi-openwrt; touch $DONE
 		wifi reload

@@ -1,4 +1,4 @@
-Every package in this image of version 1.0.14: name, version, licence. Where the source is: SOURCES.md
+Every package in this image of version 1.0.15: name, version, licence. Where the source is: SOURCES.md
 
 apk-mbedtls                    3.0.5-r3                                   GPL-2.0-only
 ath10k-board-qca4019           20261019-r3                                see its source
@@ -297,6 +297,7 @@ wpad-mbedtls                   2025.08.26~ca266cc2-r11                    BSD-3-
 xl2tpd                         1.3.18-r2                                  GPL-2.0
 xtables-nft                    1.8.10-r3                                  GPL-2.0
 zlib                           1.3.2-r2                                   Zlib
+ath10k-ct, the newer driver    ef1f51b, see wifi-driver/build.sh          ISC and GPL-2.0
 uow (unifi-openwrt, changed)   b19a8e0 with two patches                   GPL-2.0-or-later; Go and golang.org/x: BSD-3-Clause
 
 

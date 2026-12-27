@@ -55,7 +55,8 @@ sync
 restart
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
 	sleep 4
-	healthy && { rm -rf $OLD $BAD; say "version $new runs"; end ""; }
+	# The newer Wi-Fi driver is not used yet: that takes the Wi-Fi away for half a minute. The page has a button, and a start does it.
+	healthy && { /etc/init.d/wifi-driver enable; rm -rf $OLD $BAD; say "version $new runs"; end ""; }
 done
 
 for f in $list; do [ -e "$OLD/$f" ] && mv "$OLD/$f" "/$f" || rm -f "/$f"; done

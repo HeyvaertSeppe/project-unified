@@ -121,7 +121,7 @@ What you change about these networks in UniFi has no effect on the router.
 **As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
 5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm. After a start such a channel first has to listen for radar, for one minute or ten.
 The name of the mesh is visible, as a network `vwire-` with a row of letters and digits. UniFi hides it, but a hidden one is only found by asking, which is not allowed on those channels. Nobody can join it without the key, which UniFi made and only your access points have.
-A narrower channel (40 MHz in place of 80) reaches further and is slower. More power than the law allows is not possible, on purpose.
+A narrower channel (40 MHz in place of 80) reaches a little further and is half as fast. For a [fast mesh](../eap245/README.md#a-fast-mesh), choose **80 MHz** at the 5 GHz *Channel Width*. More power than the law allows is not possible, on purpose.
 
 **The WiFiman app** and other programs that look for UniFi devices get the answer *Gateway Max*, from 1.0.4 on. Before, WiFiman went by the maker of the MAC address and called it a Belkin router.
 
@@ -242,6 +242,12 @@ Without internet on the router, or when you turned updates off. This one is the 
 3. Leave *Keep the settings* on, and press **Update**. Internet and Wi-Fi are gone for about four minutes; the page comes back by itself.
 
 Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first time, and would erase everything.
+
+## The Wi-Fi driver
+
+From version 1.0.15 on there is a newer driver for the radios in it, beside the one of OpenWrt. What it repairs, and how the former one comes back by itself: [here](../eap245/README.md#the-wi-fi-driver).
+
+**After an update without a restart it is not in use yet**, because the change takes the Wi-Fi away for about half a minute. Internet by cable goes on. Do it when it suits: on the page, **Firmware**, *Wi-Fi driver*, **Use the newer driver**. Otherwise it takes over at the next start.
 
 ## Back to Linksys's firmware
 

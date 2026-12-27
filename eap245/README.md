@@ -118,7 +118,25 @@ Does not work: DFS events, the debug terminal, WPA3 Enterprise.
 **On its own** (*Automatic*) it does as UniFi's access points do: they all put their name, their model and "this is a mesh" in what they broadcast, also when the mesh is hidden, and it goes by that. A
 [wireless bridge](#wireless-bridge-for-a-switch) takes your router. Only when it has not heard that for a minute, another access point will do, but never one that hangs on its own switch: that leads nowhere, or round in a circle.
 
-This works between these access points, a [Linksys MR8300](../mr8300/README.md) as parent, and UniFi's own. As far as possible: *Transmit Power* on **High** or **Auto**, *Channel* on **Auto**, and 40 MHz in place of 80 on 5 GHz.
+This works between these access points, a [Linksys MR8300](../mr8300/README.md) as parent, and UniFi's own. As far as possible: *Transmit Power* on **High** or **Auto**, *Channel* on **Auto**. For the 5 GHz *Channel Width*, see below.
+
+### A fast mesh
+
+1. In UniFi, open the access point that the others connect to (at a Linksys MR8300: its access point half) and set the 5 GHz *Channel Width* to **80 MHz**. That is about twice as fast as 40. Its Wi-Fi is away for a moment.
+2. Look at **Mesh** on the page of this access point: the signal, how wide the channel is, and at what rate it sends and receives. Those rates are over the air; a bit more than half is left for data. So 360 Mbps gives at most about 200, and 867 Mbps about 500.
+3. Weaker than about -70 dBm, for example through several walls? Then 40 MHz holds better. Moving one of the two a few metres, or away from metal, does more than any setting.
+
+The speed test on the access point itself shows less than the mesh can do, because its small processor has to make all the traffic (the page says so when that is the limit). A computer on the cable behind it gives the true figure.
+
+### The Wi-Fi driver
+
+From version 1.1.9 on there are two drivers for the radios in it: the one of OpenWrt 25.12.7, and a newer one of the same maker ([ath10k-ct](https://github.com/greearb/ath10k-ct), December 2026). The newer one repairs, among other things, a fault in which the connection between two access points gets out of step, loses nearly everything, and [does not recover by itself](https://github.com/greearb/ath10k-ct/commit/94f6c04).
+
+- At each start OpenWrt's driver starts first, and then the newer one takes over.
+- OpenWrt's one comes back by itself when a radio is missing, when the radio keeps failing, when a start breaks off twice, or when the mesh is there only with OpenWrt's one.
+- The page shows which one runs, under **Firmware**, *Wi-Fi driver*, and has a button for the other. With SSH: `unifi driver`, `unifi driver old`, `unifi driver new`. A change takes the Wi-Fi away for about half a minute.
+
+**EAP245 v3 only: TP-Link's radio data.** Each radio needs data about its board: how many antennas, how much power on which channel. OpenWrt has none for this model and uses that of another board. Others report that this model then [sends no wider than 40 MHz](https://forum.openwrt.org/t/tp-link-eap245-v3-stuck-at-40mhz-on-5g/96626), and the data may be the reason; that is not proven. The button *Use TP-Link's radio data* downloads TP-Link's firmware from TP-Link's own server, checks it, and takes only that data out of it (it is not in this software). Compare with the speed test before and after; the same button takes it away again.
 The access point then sends as strong as the law of your country allows on that channel, and not more. It leaves out the channels with radar, so for the longest distance on 5 GHz the MR8300 is the better parent.
 
 **It finds no mesh, while the parent is on?** Look at *Overview* on the page of this access point, at **Mesh**: it says what it does hear.
@@ -271,6 +289,8 @@ TP-Link's recovery starts instead). Then, with the file for your version ([v3][e
     sysupgrade -n /tmp/eap245v3-update.bin
 
 ## Build
+
+The newer Wi-Fi driver is made by [`wifi-driver/build.sh`](../wifi-driver/build.sh); its result is in the repository.
 
 `./build.sh` makes the images, and `../release.sh` a new version for everybody ([how](../UPDATES.md#making-a-new-version)). The program on the access point is unifi-openwrt with
 [`unifi-openwrt.patch`](unifi-openwrt.patch); in a copy with that patch, `go test ./...` runs its tests. What is in the images, and its source: [SOURCES.md](../SOURCES.md).

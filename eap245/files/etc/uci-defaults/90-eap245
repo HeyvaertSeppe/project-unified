@@ -53,6 +53,13 @@ case " $o " in *" 43 "*) ;; *) uci -q delete network.lan.reqopts; uci set networ
 	uci set unifi-openwrt.main.inform_url=auto && uci commit unifi-openwrt
 # They also said 99.99.99.99999 to UniFi. Now it is their own version, so that UniFi has an Update button.
 [ "$(uci -q get unifi-openwrt.main.firmware_version)" = 99.99.99.99999 ] && uci set unifi-openwrt.main.firmware_version= && uci commit unifi-openwrt
+# The 5 GHz radio of the EAP245 v3 has three antennas; OpenWrt's data for it says four. (After a first start: init.d/eap245.)
+if [ "$(cat /tmp/sysinfo/board_name)" = tplink,eap245-v3 ]; then
+	for r in radio0 radio1; do
+		[ "$(uci -q get wireless.$r.band)" = 5g ] && [ -z "$(uci -q get wireless.$r.txantenna)" ] || continue
+		uci set wireless.$r.txantenna=7; uci set wireless.$r.rxantenna=7; uci commit wireless
+	done
+fi
 for s in dnsmasq odhcpd firewall usteer; do [ -x /etc/init.d/$s ] && /etc/init.d/$s disable; done
 /etc/init.d/eap245 enable
 /etc/init.d/eap245-address enable

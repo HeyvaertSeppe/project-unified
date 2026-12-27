@@ -27,6 +27,10 @@ SRC=$W/src; rm -rf "$SRC"; git clone -q "$UOW" "$SRC"; git -C "$SRC" checkout -q
 git -C "$SRC" apply "$HERE/../eap245/unifi-openwrt.patch"; git -C "$SRC" apply "$HERE/unifi-openwrt.patch"
 F=$W/files; rm -rf "$F"; mkdir -p "$F/usr/bin" "$F/usr/lib/gateway"
 cp -r "$SRC/packaging/files/." "$F/"; cp -r files/. "$F/"; cp agent/*.py agent/*.json "$F/usr/lib/gateway/"
+cp -r ../wifi-driver/files/. "$F/"
+if [ "$T" = ipq40xx ]; then	# the newer driver for the radios, made by ../wifi-driver/build.sh
+	cp ../wifi-driver/ipq40xx/*.ko ../wifi-driver/ipq40xx/kernel "$F/usr/lib/wifi-driver/"
+fi
 C=$F/etc/config/unifi-openwrt
 sed -i "s/option enabled '0'/option enabled '1'/; s/option gateway '0'/option gateway '1'/; s/option ssh_port '2222'/option ssh_port '0'/
 s/option model 'U7PG2'/option model 'UCXG'/; s/option mesh_uplink '0'/option mesh_uplink '1'/; s|option inform_url '.*'|option inform_url 'auto'|" "$C"
@@ -39,7 +43,7 @@ A=(GOARCH=arm GOARM=7); [ "$T" = x86 ] && A=(GOARCH=amd64)
 echo "$(date -u +%Y.%m.%d) (OpenWrt $V)" > "$F/etc/ap-build"; cp VERSION "$F/etc/ap-version"
 # The part that can be renewed while the router works: the programs of this project. All the rest, and which packages there are, is the
 # "base": a package of the programs is only for the same one. Something else changed? Then its name changes, and routers take the whole image.
-LIVE=(usr/bin/uow usr/bin/unifi usr/sbin/gateway usr/lib/gateway etc/init.d/gateway etc/init.d/gateway-web etc/ap-build etc/ap-version)
+LIVE=(usr/bin/uow usr/bin/unifi usr/sbin/gateway usr/lib/gateway etc/init.d/gateway etc/init.d/gateway-web etc/init.d/wifi-driver usr/lib/wifi-driver etc/ap-build etc/ap-version)
 NOT=(); for x in "${LIVE[@]}"; do [ -e "$F/$x" ] || { echo "$x is not there"; exit 1; }; NOT+=(! -path "./$x" ! -path "./$x/*"); done
 BASE=$( (echo "$V"; cat packages.txt; cd "$F"; find . -type f "${NOT[@]}" | LC_ALL=C sort | xargs sha256sum) | sha256sum | cut -c1-8)
 echo "$BASE" > "$F/etc/ap-base"
@@ -78,6 +82,7 @@ python3 - "$W/out"/*.bom.cdx.json "$W/out"/*.manifest "$F/etc/ap-version" "$W/ou
 	for l in open(sys.argv[2]):
 	    name, version = l.split(" - ")
 	    print("%-30s %-42s %s" % (name, version.strip(), what(name)))
+	print("%-30s %-42s %s" % ("ath10k-ct, the newer driver", "ef1f51b, see wifi-driver/build.sh", "ISC and GPL-2.0"))
 	print("%-30s %-42s %s" % ("uow (unifi-openwrt, changed)", "b19a8e0 with two patches", "GPL-2.0-or-later; Go and golang.org/x: BSD-3-Clause"))
 	print("\n\nThe installer (mr8300-install.bin) is OpenWrt 22.03.7 with the image above in it, and has these packages:\n")
 	for l in open(sys.argv[4]):

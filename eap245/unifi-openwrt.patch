@@ -3083,7 +3083,7 @@ index 0000000..baabd9f
 +	}
 +}
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 6d86732..166a622 100644
+index 6d86732..e9a6b98 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -13,18 +13,64 @@ import (
@@ -3216,7 +3216,7 @@ index 6d86732..166a622 100644
  	uci batch <<UCI
  set wireless.$STA=wifi-iface
  set wireless.$STA.device='$MESH_RADIO'
-@@ -51,28 +153,270 @@ UCI
+@@ -51,28 +153,275 @@ UCI
  	# Mesh Parent (mesh.serial1/2): accept only the chosen parents' BSSIDs
  	for a in $MESH_ACCEPT; do uci add_list wireless.$STA.bssid_whitelist="$a"; done
  	uci commit wireless; wifi reload
@@ -3281,12 +3281,17 @@ index 6d86732..166a622 100644
 +	[ -n "$SW" ] && [ "$(uci -q get network.@switch_vlan[0].ports)" = "$1" ] || return 1
 +	uci set network.@switch_vlan[0].ports="$2"; uci commit network
  }
++stas() { # the radios count on when their driver is loaded again: phy0 can be phy7 by now
++	local n=1
++	printf '"phy0-sta0"'
++	while [ $n -lt 64 ]; do printf ', "phy%s-sta0"' $n; n=$((n + 1)); done
++}
 +air() {
 +	nft delete table bridge unifi_air 2>/dev/null
 +	[ "$1" = open ] && return 0
 +	nft -f - <<NFT
 +table bridge unifi_air {
-+	set sta { type ifname; elements = { "phy0-sta0", "phy1-sta0", "phy2-sta0" } }
++	set sta { type ifname; elements = { $(stas) } }
 +	chain i { type filter hook prerouting priority -300; iifname @sta ether type != 0x888e drop; }
 +	chain f { type filter hook forward priority 0; oifname @sta drop; }
 +	chain o { type filter hook output priority 0; oifname @sta ether type != 0x888e drop; }
@@ -3490,7 +3495,7 @@ index 6d86732..166a622 100644
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
  		# the AP waiting for the uplink, the uplink's scans return nothing, and
-@@ -82,7 +426,7 @@ while :; do
+@@ -82,7 +431,7 @@ while :; do
  		# every 80 s for as long as it lasts. So each failed try doubles the
  		# wait, up to 10 minutes; an uplink that associates, a cable or
  		# meshing switched off start it at 60 s again.
@@ -3499,7 +3504,7 @@ index 6d86732..166a622 100644
  			down=$((down + 1))
  			if [ $down -ge $wait ]; then
  				drop "not associated for $wait s"
-@@ -121,10 +465,12 @@ func MeshAccept(serials ...string) []string {
+@@ -121,10 +470,12 @@ func MeshAccept(serials ...string) []string {
  
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
@@ -3515,7 +3520,7 @@ index 6d86732..166a622 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -132,10 +478,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
+@@ -132,10 +483,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
  			return fmt.Errorf("mesh ssid/psk with characters this AP will not put in a config")
  		}
  	}
@@ -3530,7 +3535,7 @@ index 6d86732..166a622 100644
  	script := `set -e
  mkdir -p /etc/unifi-openwrt
  umask 077
-@@ -145,11 +494,19 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
+@@ -145,11 +499,19 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
  cat > /etc/unifi-openwrt/mesh.sh.new <<'SCRIPT'
  ` + meshScript + `SCRIPT
  chmod 755 /etc/unifi-openwrt/mesh.sh.new
@@ -4884,10 +4889,10 @@ index 0000000..2a129bb
 +}
 diff --git a/internal/tplink/tplink.go b/internal/tplink/tplink.go
 new file mode 100644
-index 0000000..d978bfe
+index 0000000..f4dd030
 --- /dev/null
 +++ b/internal/tplink/tplink.go
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,211 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package tplink reads TP-Link's own firmware files for the EAP series (the
@@ -4970,6 +4975,16 @@ index 0000000..d978bfe
 +		return nil
 +	}
 +	return m.data[p.base : p.base+p.size]
++}
++
++// Files is the file system in it (squashfs), nil without one.
++func (m *Image) Files() []byte {
++	for name := range m.parts {
++		if b := m.part(name); bytes.HasPrefix(b, []byte("hsqs")) {
++			return b
++		}
++	}
++	return nil
 +}
 +
 +// Parse reads a file.
@@ -6633,12 +6648,345 @@ index 0000000..3cdcae3
 +		}
 +	}
 +}
+diff --git a/internal/webui/driver.go b/internal/webui/driver.go
+new file mode 100644
+index 0000000..d97f25c
+--- /dev/null
++++ b/internal/webui/driver.go
+@@ -0,0 +1,222 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"context"
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"log"
++	"net/http"
++	"os"
++	"path/filepath"
++	"runtime/debug"
++	"slices"
++	"strings"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/tplink"
++)
++
++// The driver of the ath10k radios: OpenWrt's own, or the newer one that is
++// beside it (/usr/lib/wifi-driver/driver.sh does the work, and goes back by
++// itself when the new one is not as good).
++const (
++	driverTool = "/usr/lib/wifi-driver/driver.sh"
++	radioData  = "/etc/unifi-openwrt/board-2.bin"
++)
++
++type driverState struct {
++	Now   string `json:"now"`   // "new" or "old"
++	State string `json:"state"` // "ok", "try" (watched), "bad", "other" (made for another OpenWrt), "none"
++	Why   string `json:"why,omitempty"`
++	Maker bool   `json:"maker"` // with the maker's own data for the radio
++	Can   bool   `json:"can"`   // which exists for this model
++	Fell  bool   `json:"fell"`  // the maker's data was tried, and went away again by itself
++}
++
++// OpenWrt has no data of its own for the 5 GHz radio of the EAP245 v3 and takes
++// that of another board, with four antennas (it has three) and other powers.
++func (s *Server) hasMakerData() bool { return s.board() == "tplink,eap245-v3" }
++
++func (s *Server) driver() *driverState {
++	if _, err := os.Stat(s.path(driverTool)); err != nil {
++		return nil
++	}
++	b, _ := s.Run("/bin/sh", driverTool, "status")
++	f := strings.Fields(string(b))
++	if len(f) != 4 {
++		return nil
++	}
++	d := &driverState{Now: f[0], State: f[1], Maker: f[3] == "maker", Can: s.hasMakerData()}
++	if d.State == "bad" {
++		d.Why = f[2]
++	}
++	_, err := os.Stat(s.path(radioData + ".bad"))
++	d.Fell = err == nil && !d.Maker
++	return d
++}
++
++func (s *Server) driverDo(w http.ResponseWriter, r *http.Request) {
++	var in struct{ Do string }
++	if !body(w, r, &in) {
++		return
++	}
++	if s.driver() == nil {
++		fail(w, http.StatusNotFound, "There is no other driver in this version.")
++		return
++	}
++	var err error
++	switch in.Do {
++	case "new", "old":
++		// the Wi-Fi goes away for it, and this page may come over the Wi-Fi: it goes on by itself
++		err = s.Start("/bin/sh", driverTool, in.Do)
++	case "openwrt":
++		os.Remove(s.path(radioData))
++		os.Remove(s.path(radioData + ".bad"))
++		err = s.Start("/bin/sh", driverTool, "new")
++	case "maker":
++		if !s.hasMakerData() {
++			fail(w, http.StatusBadRequest, "That is only for the EAP245 v3.")
++			return
++		}
++		if !s.start(s.MakerData) {
++			fail(w, http.StatusConflict, sentence(errBusy))
++			return
++		}
++	default:
++		fail(w, http.StatusBadRequest, "Unknown request.")
++		return
++	}
++	if err != nil {
++		fail(w, http.StatusInternalServerError, "That did not work: "+err.Error())
++		return
++	}
++	answer(w, true)
++}
++
++// MakerData gets TP-Link's own data for the radio out of TP-Link's firmware,
++// which the access point fetches from TP-Link: it is not in this software.
++func (s *Server) MakerData(ctx context.Context) (err error) {
++	o, ok := s.originals()[s.board()]
++	if !ok {
++		return errors.New("the original firmware of this model is not known")
++	}
++	if !s.take() {
++		return errBusy
++	}
++	defer func() {
++		if err != nil {
++			s.ended(err, false)
++		} else {
++			s.tell(doing{})
++		}
++	}()
++	defer s.release()
++	if !s.room(int(o.Size) * 3) {
++		back := s.lighten()
++		defer back()
++		if !s.roomWith(int(o.Size)*3, leastRAM) {
++			return errors.New("there is not enough free memory for it now. Restart the access point and try again")
++		}
++	}
++	log.Printf("DRIVER: fetching TP-Link's version %s for the data of the radio", o.Version)
++	s.tell(doing{What: "Downloading"})
++	packed, fs, dir := s.path("/tmp/original.zip"), s.path("/tmp/original.squashfs"), s.path("/tmp/original")
++	defer os.Remove(packed)
++	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
++	defer cancel()
++	if err := s.source().Download(ctx, o.URL, maxUpload, packed, s.progress(o.Size, false)); err != nil {
++		return fmt.Errorf("TP-Link's server does not give the file (%w)", err)
++	}
++	s.tell(doing{What: "Checking", Percent: 100})
++	b, err := unpack(packed, o)
++	if err != nil {
++		return err
++	}
++	os.Remove(packed)
++	m, err := tplink.Parse(b)
++	if err != nil {
++		return err
++	}
++	defer os.Remove(fs)
++	if err := os.WriteFile(fs, m.Files(), 0o600); err != nil {
++		return errors.New(noRoom)
++	}
++	b, m = nil, nil
++	debug.FreeOSMemory()
++	os.MkdirAll(dir, 0o700)
++	defer os.Remove(dir)
++	if out, err := s.Run("mount", "-t", "squashfs", "-o", "loop,ro,nosuid,nodev,noexec", fs, dir); err != nil {
++		return fmt.Errorf("TP-Link's files cannot be read: %s", strings.TrimSpace(string(out)))
++	}
++	data, err := os.ReadFile(filepath.Join(dir, "lib/firmware/AR900B/hw.2/boarddata_"+s.region()+".bin"))
++	s.Run("umount", dir)
++	if err != nil {
++		return errors.New("the data of the radio is not in TP-Link's file")
++	}
++	if !boardOK(data) {
++		return errors.New("the data of the radio in TP-Link's file is damaged")
++	}
++	os.MkdirAll(filepath.Dir(s.path(radioData)), 0o755)
++	os.Remove(s.path(radioData + ".bad"))
++	if err := os.WriteFile(s.path(radioData)+".new", boardFile(data), 0o644); err != nil {
++		os.Remove(s.path(radioData) + ".new")
++		return errors.New("there is not enough room for it")
++	}
++	if err := os.Rename(s.path(radioData)+".new", s.path(radioData)); err != nil {
++		return err
++	}
++	return s.Start("/bin/sh", driverTool, "new")
++}
++
++// region is TP-Link's name for the rules of the country that UniFi set.
++func (s *Server) region() string {
++	for i := range 4 {
++		switch strings.ToUpper(s.uci(fmt.Sprintf("wireless.radio%d.country", i))) {
++		case "":
++			continue
++		case "US", "CA":
++			return "us"
++		case "KR":
++			return "kr"
++		case "RU":
++			return "ru"
++		}
++		break
++	}
++	return "eu"
++}
++
++// boardOK: the data of a radio of this kind says how long it is, and all its
++// 16-bit words together make ffff.
++func boardOK(b []byte) bool {
++	if len(b) != 12064 || int(binary.LittleEndian.Uint16(b)) != len(b) {
++		return false
++	}
++	x := uint16(0)
++	for i := 0; i < len(b); i += 2 {
++		x ^= binary.LittleEndian.Uint16(b[i:])
++	}
++	return x == 0xffff
++}
++
++// boardFile puts it in a file that the driver reads ("board-2"), under every
++// name that this radio can ask for.
++func boardFile(data []byte) []byte {
++	ie := func(id uint32, b []byte) []byte {
++		out := binary.LittleEndian.AppendUint32(nil, id)
++		out = binary.LittleEndian.AppendUint32(out, uint32(len(b)))
++		out = append(out, b...)
++		return append(out, make([]byte, -len(out)&3)...)
++	}
++	var board []byte
++	for chip := range 3 {
++		for id := range 32 {
++			board = append(board, ie(0, fmt.Appendf(nil, "bus=pci,bmi-chip-id=%d,bmi-board-id=%d", chip, id))...)
++		}
++	}
++	board = append(board, ie(1, data)...)
++	return slices.Concat([]byte("QCA-ATH10K-BOARD\x00\x00\x00\x00"), ie(0, board))
++}
+diff --git a/internal/webui/driver_test.go b/internal/webui/driver_test.go
+new file mode 100644
+index 0000000..6d35aa8
+--- /dev/null
++++ b/internal/webui/driver_test.go
+@@ -0,0 +1,99 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"bytes"
++	"encoding/binary"
++	"os"
++	"testing"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/tplink"
++)
++
++// boardNames reads such a file, for the test.
++func boardNames(b []byte) (names []string, data []byte) {
++	if len(b) < 28 || !bytes.HasPrefix(b, []byte("QCA-ATH10K-BOARD\x00")) {
++		return nil, nil
++	}
++	b = b[28:min(len(b), 28+int(binary.LittleEndian.Uint32(b[24:])))] // the first board in it
++	for len(b) >= 8 {
++		id, n := binary.LittleEndian.Uint32(b), int(binary.LittleEndian.Uint32(b[4:]))
++		if len(b) < 8+n {
++			return nil, nil
++		}
++		if id == 0 {
++			names = append(names, string(b[8:8+n]))
++		} else {
++			data = b[8 : 8+n]
++		}
++		b = b[8+(n+3)&^3:]
++	}
++	return names, data
++}
++
++func TestBoardFile(t *testing.T) {
++	data := make([]byte, 12064)
++	binary.LittleEndian.PutUint16(data, 12064)
++	data[100] = 9
++	x := uint16(0)
++	for i := 0; i < len(data); i += 2 {
++		x ^= binary.LittleEndian.Uint16(data[i:])
++	}
++	if boardOK(data) {
++		t.Fatal("wrong sum accepted")
++	}
++	binary.LittleEndian.PutUint16(data[2:], ^x)
++	if !boardOK(data) || boardOK(data[:12062]) {
++		t.Fatal("check")
++	}
++	names, got := boardNames(boardFile(data))
++	if len(names) != 96 || names[37] != "bus=pci,bmi-chip-id=1,bmi-board-id=5" || !bytes.Equal(got, data) {
++		t.Fatal(len(names), names)
++	}
++}
++
++// With the real files, when they are there (they are not in this software).
++func TestBoardReal(t *testing.T) {
++	if f := os.Getenv("BOARD2"); f != "" {
++		b, _ := os.ReadFile(f)
++		if names, _ := boardNames(b); len(names) == 0 {
++			t.Fatal("OpenWrt's own file is not read")
++		} else {
++			t.Log(names)
++		}
++	}
++	if f := os.Getenv("TPLINK_ZIP"); f != "" {
++		b, err := unpack(f, tplink.Originals["tplink,eap245-v3"])
++		if err != nil {
++			t.Fatal(err)
++		}
++		m, err := tplink.Parse(b)
++		if err != nil || len(m.Files()) < 1<<20 {
++			t.Fatal(err, len(m.Files()))
++		}
++		if o := os.Getenv("SQUASHFS_OUT"); o != "" {
++			os.WriteFile(o, m.Files(), 0o600)
++		}
++	}
++}
++
++func TestDriver(t *testing.T) {
++	s, said := New(t.TempDir()), "new try 1 maker\n"
++	s.Root = t.TempDir()
++	s.Run = func(string, ...string) ([]byte, error) { return []byte(said), nil }
++	if s.driver() != nil {
++		t.Fatal("without the tool")
++	}
++	os.MkdirAll(s.path("/usr/lib/wifi-driver"), 0o755)
++	os.MkdirAll(s.path("/tmp/sysinfo"), 0o755)
++	os.WriteFile(s.path(driverTool), nil, 0o755)
++	os.WriteFile(s.path("/tmp/sysinfo/board_name"), []byte("tplink,eap245-v3\n"), 0o644)
++	if d := s.driver(); d == nil || *d != (driverState{Now: "new", State: "try", Maker: true, Can: true}) {
++		t.Fatalf("%+v", d)
++	}
++	said = "old bad mesh openwrt"
++	if d := s.driver(); d == nil || *d != (driverState{Now: "old", State: "bad", Why: "mesh", Can: true}) {
++		t.Fatalf("%+v", d)
++	}
++}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..5c45b87
+index 0000000..ca6e467
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,585 @@
+@@ -0,0 +1,608 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -6839,6 +7187,7 @@ index 0000000..5c45b87
 +    <div class="card" id="way" hidden>
 +     <div class="line top"><div><h2 id="wtitle">Wireless bridge</h2><p class="soft" id="wnow"></p></div><button class="quiet" id="wtry" hidden>Try port 1</button></div>
 +     <ul class="ways" id="ways"></ul>
++     <p class="note" id="wslim" hidden></p>
 +     <label>Connect to<select id="parent"></select></label>
 +     <p class="err" id="werr" role="alert"></p>
 +     <details id="wlog"><summary>What happened</summary><dl id="wevents"></dl></details>
@@ -6886,6 +7235,14 @@ index 0000000..5c45b87
 +      <label class="check" id="keepl"><input type="checkbox" id="keep" checked><span>Keep the settings and stay adopted in UniFi</span></label>
 +      <div class="row"><button id="install">Update</button><button class="quiet" id="cancel">Cancel</button></div>
 +     </div>
++    </div>
++    <div class="card" id="drv" hidden>
++     <h2>Wi-Fi driver</h2>
++     <p id="dnow"></p>
++     <p class="soft">The newer driver repairs faults in OpenWrt's one, such as a connection between two access points that gets slow and stays slow. At each start it is OpenWrt's driver that starts, and then the newer one takes over. Is something wrong with it, then OpenWrt's one comes back by itself. A change takes the Wi-Fi away for about half a minute.</p>
++     <p class="note bad" id="derr" role="alert" hidden></p>
++     <div class="row"><button class="quiet" id="dgo"></button><button class="quiet" id="dmaker" hidden></button></div>
++     <p class="soft foot" id="dmore" hidden>OpenWrt has no data of its own for the 5 GHz radio of this model, and uses that of another one. Try TP-Link's when the mesh sends slower than it receives. This access point then downloads TP-Link's firmware from TP-Link's own server and takes only that data out of it. Compare with the speed test, before and after.</p>
 +    </div>
 +    <div class="card" id="back" hidden>
 +     <h2>Back to TP-Link's firmware</h2>
@@ -7037,11 +7394,13 @@ index 0000000..5c45b87
 +  if(x)return'It hears the mesh of '+who(x)+at(x)+', and tries to connect.'+(f.refused=='key'?' It is refused: the other side has another password for the mesh. Are both in the same UniFi site? Restart both.':f.refused?' It was refused just now, and tries again.':'')
 +  return(br.parent?'It does not hear '+(want?who(want):br.parent)+', the one you chose. ':'')+(f.wifi&&!br.parent?'It hears the Wi-Fi of your router'+at(f.wifi)+', but no mesh in it. Is it a Linksys MR8300? Update it to 1.0.8 or later. Its own page then says, at Radios, whether its mesh is on. ':'')+(y?'It hears the mesh of '+who(y)+at(y)+(y.behind?', but that one hangs on your own switch, so it is not used.':'.'):f.wifi||br.parent?'':'It searches all the time, and hears nothing of your router on 5 GHz. The Wi-Fi of the router must be on, with Mesh Parent in UniFi.')}
 + const list=[['Mesh',l?(l.router?'Your router'+(s.gateway?', '+s.gateway:''):(l.name||'Access point')+', '+l.mac):'No mesh found',br.on?br.way=='air'?'In use':l?br.trying?'Waits':'Ready':'':'In use',
-+  l?['Signal '+l.signal+' dBm, '+good(l.signal),l.channel?'channel '+l.channel+(l.width?', '+l.width+' MHz':''):'',l.tx?'sends '+l.tx+' and receives '+l.rx+' Mbps':'',l.since?'connected for '+span(l.since):''].filter(x=>x).join(' · '):lost()]]
++  l?['Signal '+l.signal+' dBm, '+good(l.signal),l.channel?'channel '+l.channel+(l.width?', '+l.width+' MHz':''):'',l.tx?'sends '+l.tx+' and receives '+l.rx+' Mbps (over the air; about half of it is left for data)':'',l.since?'connected for '+span(l.since):''].filter(x=>x).join(' · '):lost()]]
 + if(br.on&&two){const [a,b]=jacks
 +  list.push(['Port 1',br.asleep?br.asleep=='up'?'Connected, asleep':'Nothing connected when it was last awake':a.up?'Connected, '+gbps(a):'Nothing connected',br.way=='cable'?'In use':a.up||br.asleep=='up'?'Reserve':'',
 +   br.way=='cable'&&br.reach=='no'?'The router does not answer here. Is the powerline adapter connected at the other end too?':br.way=='cable'&&br.reach=='yes'?'The router answers here.':'For the power and the powerline. It wakes up and takes over when the mesh is gone.'],
 +   ['Port 2',b.up?'Connected, '+gbps(b):'Nothing connected',b.up?'Your switch':'','Gives all networks (VLANs) to your switch.'])}
++ const slim=l&&l.channel>14?l.width&&l.width<80?'The mesh is '+l.width+' MHz wide. With 80 MHz it is about twice as fast. In UniFi: open the router\u2019s access point under UniFi Devices, Settings, 5 GHz, Channel Width 80 MHz. Its Wi-Fi is away for a moment then.':l.txwidth&&l.txwidth<80&&l.signal>=-65&&l.since>120?'The channel is 80 MHz wide, but this access point sends '+l.txwidth+' MHz wide just now.'+((s.driver||{}).can&&!s.driver.maker?' If that stays so, try TP-Link\u2019s radio data under Firmware, Wi-Fi driver.':''):'':''
++ $('#wslim').hidden=!slim;$('#wslim').textContent=slim||''
 + $('#ways').replaceChildren(...list.map(([n,v,u,more])=>{const li=el('li'),on=u=='In use'||u=='Your switch',o=el('span');o.className='dot'+(on?' ok':u?'':' bad')
 +  if(n!='Mesh'&&!u)o.className='dot';li.append(o,el('b',n),el('span',v),el('span',u,'use'),el('span',more,'soft'));return li}))
 + const sel=$('#parent'),opts=[['',"Automatic: your router's mesh"+(br.on?'':', or the best one')],...all.map(x=>[x.mac,(x.router?'Your router':x.name||'Access point')+', '+x.mac+(x.seen<45&&!l?', '+x.signal+' dBm':'')+(x.behind?' (on your own switch)':'')])]
@@ -7064,6 +7423,11 @@ index 0000000..5c45b87
 + const k=s.stock||{}
 + $('#back').hidden=!k.url
 + if(k.url){$('#sver').textContent=k.version;$('#surl').textContent='version '+k.version;$('#surl').href=k.url;$('#spage').href=k.page}
++ const dr=s.driver;$('#drv').hidden=!dr
++ if(dr){const y=dr.now=='new',b=dr.state=='bad'
++  $('#dnow').textContent=(dr.now=='none'?'The radios do not come back. Restart this device: then OpenWrt\u2019s own driver runs again.':y?'The newer driver runs'+(dr.maker?', with TP-Link\u2019s radio data':'')+(dr.state=='try'?'. For the first five minutes it is watched':'')+'.':'OpenWrt\u2019s own driver runs.'+(!b?dr.state=='none'?' The newer one takes over at the next start, or now with this button.':dr.state=='other'?' The newer one is for another version of OpenWrt.':'':dr.why=='choice'?' That was chosen here.':' It came back by itself: with the newer one '+({radio:'a radio was missing',crashes:'the radio kept starting again',mesh:'the mesh did not come back',starts:'two starts broke off'}[dr.why]||'something went wrong')+'.'))+(dr.fell?' TP-Link\u2019s radio data did not work well, so it is not used.':'')
++  $('#dgo').hidden=dr.state=='other';$('#dgo').textContent=y?'Use OpenWrt\u2019s driver':'Use the newer driver';$('#dgo').value=y?'old':'new'
++  $('#dmaker').hidden=!dr.can||!y;$('#dmore').hidden=!dr.can;$('#dmaker').textContent=dr.maker?'Without TP-Link\u2019s radio data':'Use TP-Link\u2019s radio data';$('#dmaker').value=dr.maker?'openwrt':'maker'}
 + updates()
 + $('#cnow').textContent=c.address?(c.adopted?'Adopted by the controller on '+c.address+'.':'Found on '+c.address+', not adopted yet.'):'None found yet.'
 + if(!ctouched){$('#cform').c.value=c.auto?'auto':'ip';if(!c.auto)$('#caddr').value=c.address||''}
@@ -7159,6 +7523,13 @@ index 0000000..5c45b87
 + const err=$('#umode .err');err.textContent=''
 + try{const u=await api('update',{do:'mode',mode:e.target.value});e.target.blur();updates(u)}catch(x){err.textContent=x.message}
 +})
++for(const i of['#dgo','#dmaker'])$(i).onclick=async e=>{
++ const b=e.currentTarget,v=b.value
++ if(!confirm(v=='maker'?'Download TP-Link\u2019s firmware (10 MB), take the data of the radio out of it, and start the Wi-Fi again with it?':'The Wi-Fi is away for about half a minute. Go on?'))return
++ $('#derr').hidden=true;b.disabled=true
++ try{await api('driver',{do:v});$('#dnow').textContent=v=='maker'?'Fetching TP-Link\u2019s radio data\u2026':'Changing the driver\u2026'}catch(x){$('#derr').textContent=x.message;$('#derr').hidden=false}
++ setTimeout(()=>{b.disabled=false},20000)
++}
 +$('#sgo').onclick=async()=>{
 + if(!confirm("Put TP-Link's original firmware back? This software, its settings and the adoption in UniFi go."))return
 + $('#serr').hidden=true;$('#sgo').disabled=true
@@ -7654,7 +8025,7 @@ index 0000000..0322e1e
 +}
 diff --git a/internal/webui/update.go b/internal/webui/update.go
 new file mode 100644
-index 0000000..edce1b6
+index 0000000..f2d8d3e
 --- /dev/null
 +++ b/internal/webui/update.go
 @@ -0,0 +1,446 @@
@@ -7790,8 +8161,8 @@ index 0000000..edce1b6
 +	if !s.take() {
 +		return errBusy
 +	}
-+	defer s.release()
 +	defer func() { s.ended(err, false) }()
++	defer s.release() // before that is told: whoever sees it can try again at once
 +	s.tell(doing{What: "Looking for the newest version"})
 +	if err := s.Look(ctx); err != nil {
 +		return err
@@ -7903,8 +8274,8 @@ index 0000000..edce1b6
 +	if !s.take() {
 +		return errBusy
 +	}
-+	defer s.release()
 +	defer func() { s.ended(err, true) }()
++	defer s.release() // before that is told: whoever sees it can try again at once
 +	if !s.room(int(o.Size) * 2) {
 +		return errors.New(noRoom)
 +	}
@@ -8106,10 +8477,10 @@ index 0000000..edce1b6
 +}
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
 new file mode 100644
-index 0000000..1532f41
+index 0000000..f77d7e0
 --- /dev/null
 +++ b/internal/webui/webui.go
-@@ -0,0 +1,1023 @@
+@@ -0,0 +1,1031 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package webui is the access point's own page: what it is doing, which
@@ -8261,6 +8632,7 @@ index 0000000..1532f41
 +	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
 +	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
 +	mux.HandleFunc("POST /api/original", s.with(false, s.original))
++	mux.HandleFunc("POST /api/driver", s.with(false, s.driverDo))
 +	mux.HandleFunc("GET /api/speed", s.with(false, s.speedState))
 +	mux.HandleFunc("POST /api/speed", s.with(false, s.speedDo))
 +	mux.HandleFunc("POST /api/reboot", s.with(false, s.reboot))
@@ -8589,6 +8961,9 @@ index 0000000..1532f41
 +		}
 +		out["ip"], out["mac"], out["gateway"], out["uptime"], out["radios"], out["ports"] = n.IP, n.MAC, n.Gateway, n.Uptime, radios, ports
 +	}
++	if d := s.driver(); d != nil {
++		out["driver"] = d
++	}
 +	c := map[string]any{"auto": s.uci("unifi-openwrt.main.inform_url") == device.Auto}
 +	if st, err := s.state(); err == nil && st.InformURL != "" {
 +		if ip, err := inform.InformIP(st.InformURL); err == nil {
@@ -8642,7 +9017,9 @@ index 0000000..1532f41
 +	Signal  int    `json:"signal"`
 +	Channel int    `json:"channel"`
 +	Width   int    `json:"width"`
-+	Tx      int    `json:"tx"` // Mbps
++	Tx      int    `json:"tx"`      // Mbps
++	TxWidth int    `json:"txwidth"` // MHz: a radio can send narrower than the channel is
++	RxWidth int    `json:"rxwidth"`
 +	Rx      int    `json:"rx"`
 +	Since   int    `json:"since"` // seconds
 +}
@@ -8696,7 +9073,7 @@ index 0000000..1532f41
 +var (
 +	reWidth = regexp.MustCompile(`channel (\d+) .*?width: (\d+) MHz`)
 +	rePeer  = regexp.MustCompile(`Station ([0-9a-f:]{17})`)
-+	rePeerV = regexp.MustCompile(`(?m)^\s*(signal|tx bitrate|rx bitrate|connected time):\s*(-?\d+)`)
++	rePeerV = regexp.MustCompile(`(?m)^\s*(signal|tx bitrate|rx bitrate|connected time):\s*(-?\d+)(?:.*? (\d+)MHz)?`)
 +)
 +
 +func parseLink(info, peer string) *bridgeLink {
@@ -8711,13 +9088,15 @@ index 0000000..1532f41
 +	}
 +	for _, m := range rePeerV.FindAllStringSubmatch(peer, -1) {
 +		n, _ := strconv.Atoi(m[2])
++		width, _ := strconv.Atoi(m[3]) // iw does not mention 20
++		width = max(width, 20)
 +		switch m[1] {
 +		case "signal":
 +			l.Signal = n
 +		case "tx bitrate":
-+			l.Tx = n
++			l.Tx, l.TxWidth = n, width
 +		case "rx bitrate":
-+			l.Rx = n
++			l.Rx, l.RxWidth = n, width
 +		case "connected time":
 +			l.Since = n
 +		}
@@ -9135,7 +9514,7 @@ index 0000000..1532f41
 +}
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
 new file mode 100644
-index 0000000..947bf79
+index 0000000..0003e38
 --- /dev/null
 +++ b/internal/webui/webui_test.go
 @@ -0,0 +1,638 @@
@@ -9739,7 +10118,7 @@ index 0000000..947bf79
 +		case "iw dev phy0-sta0 info":
 +			return []byte("Interface phy0-sta0\n\tchannel 149 (5745 MHz), width: 40 MHz, center1: 5755 MHz\n"), nil
 +		case "iw dev phy0-sta0 station dump":
-+			return []byte("Station 26:f5:a2:00:00:12 (on phy0-sta0)\n\tsignal:  \t-63 [-66, -65] dBm\n\tsignal avg:\t-62 dBm\n\ttx bitrate:\t360.0 MBit/s VHT-MCS 8\n\trx bitrate:\t400.0 MBit/s\n\tconnected time:\t89 seconds\n"), nil
++			return []byte("Station 26:f5:a2:00:00:12 (on phy0-sta0)\n\tsignal:  \t-63 [-66, -65] dBm\n\tsignal avg:\t-62 dBm\n\ttx bitrate:\t360.0 MBit/s VHT-MCS 8 40MHz short GI VHT-NSS 2\n\trx bitrate:\t400.0 MBit/s VHT-MCS 9 40MHz VHT-NSS 2\n\tconnected time:\t89 seconds\n"), nil
 +		case "/usr/bin/unifi bridge on":
 +			return []byte("First adopt this access point in UniFi, with a cable.\n"), errors.New("exit 1")
 +		}
@@ -9757,7 +10136,7 @@ index 0000000..947bf79
 +	s := a.want(200, "GET", "/api/status", "")
 +	json.Unmarshal([]byte(s), &v)
 +	v.Bridge = regexp.MustCompile(`"found":.*"link"`).ReplaceAll(v.Bridge, []byte(`"link"`))
-+	if want := `{"asleep":"","events":[{"time":100,"text":"Looking for the mesh."},{"time":160,"text":"The mesh is gone. Port 1 carries the data."}],"link":{"mac":"24:f5:a2:00:00:10","name":"XG","router":true,"signal":-63,"channel":149,"width":40,"tx":360,"rx":400,"since":89},"on":true,"parent":"","reach":"no","trying":true,"way":"cable"}`; string(v.Bridge) != want {
++	if want := `{"asleep":"","events":[{"time":100,"text":"Looking for the mesh."},{"time":160,"text":"The mesh is gone. Port 1 carries the data."}],"link":{"mac":"24:f5:a2:00:00:10","name":"XG","router":true,"signal":-63,"channel":149,"width":40,"tx":360,"txwidth":40,"rxwidth":40,"rx":400,"since":89},"on":true,"parent":"","reach":"no","trying":true,"way":"cable"}`; string(v.Bridge) != want {
 +		t.Errorf("%s\nwant %s", v.Bridge, want)
 +	}
 +	if s := a.want(409, "POST", "/api/bridge", `{"on":true}`); !strings.Contains(s, "First adopt") {

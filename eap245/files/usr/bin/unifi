@@ -15,6 +15,7 @@ case "$1" in
 	echo "unifi <IP address of the controller>     use this one, for example in another network"
 	echo "unifi forget                             forget the controller, before another one adopts it"
 	echo "unifi bridge on | off | try                  be a wireless bridge for a switch: only the mesh, no Wi-Fi of its own"
+	echo "unifi driver [new | old]                 the Wi-Fi driver: the newer one, or OpenWrt's own"
 	echo "unifi log"; exit 0 ;;
 status)
 	url=$(state inform_url); how=$(uci -q get $C.inform_url); h=${url#http://}; h=${h%%[:/]*}
@@ -49,6 +50,12 @@ bridge)
 	esac
 	uci commit unifi-openwrt; /etc/init.d/unifi-openwrt restart
 	echo "The wireless bridge is $2."; exit 0 ;;
+driver)
+	T=/usr/lib/wifi-driver/driver.sh
+	case "$2" in
+	new|old) echo "The Wi-Fi is away for about half a minute."; sh $T $2; exit $? ;;
+	*) echo "$(sh $T status)   (the driver that runs: new or old; how it went; the radio's data)"; logread -e wifi-driver | tail -5; exit 0 ;;
+	esac ;;
 log) logread -e uow | tail -60; exit 0 ;;
 auto) set_url auto; echo "Done. It looks for the controller now (unifi status)."; exit 0 ;;
 esac
