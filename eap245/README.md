@@ -8,7 +8,7 @@ same family of processor, Wi-Fi 5, two radios. Everything runs on the access poi
 >
 > In a virtual machine with simulated radios, with a real UniFi Network 10.6, this was tried step by step, and worked: finding the controller in four different networks, adopting, settings,
 > restart, forget and adopt again, a Wi-Fi network on a VLAN, WPA Enterprise with a login server, signing in on the web page, the rescue mode below up to the last command, and updating from the
-> page and with UniFi's *Update* button, up to the writing of the flash. There is no report from a real access point yet about meshing by radio, and about the button that puts TP-Link's firmware back.
+> page and with UniFi's *Update* button, up to the writing of the flash. Being offered as mesh parent, and the *Update* button with little memory, were tried there too. There is no report from a real access point yet about meshing by radio, and about the button that puts TP-Link's firmware back.
 > Begin with one EAP245 that you can do without for a while.
 
 ## Which one do you have?
@@ -99,10 +99,25 @@ Added here (`unifi-openwrt.patch`):
 - **Meshing in both directions**, on 5 GHz, when it is on in UniFi. Without a cable for 20 seconds the access point looks for
   another one; with a cable, or a mesh link of its own, it serves others. All VLANs go along. As soon as a cable is back the wireless link goes.
   A device on the second socket counts as a cable too, so leave both sockets empty on a meshed access point, and use a power adapter or a
-  PoE injector without network.
+  PoE injector without network. How to choose the parent: [Meshing](#meshing).
 - **Updates**: UniFi's *Update* button installs the newest version from here ([more](#updates)).
 
 Does not work: DFS events, the debug terminal, WPA3 Enterprise.
+
+## Meshing
+
+1. In UniFi, *Settings, WiFi*: **Wireless Meshing** on.
+2. The access point that has the **cable** is the parent: *UniFi Devices*, that access point, *Settings*, **Mesh Parent** on. Did you adopt it with version 1.1.2 or older? Then turn *Mesh Parent* off, *Apply Changes*, turn it on,
+   *Apply Changes*, once: UniFi only then writes it down.
+3. Wait some ten minutes with both access points on, within reach of each other. UniFi only offers a parent that has *heard* the other one. With clients on its Wi-Fi an access point listens one channel at a time, which takes longer.
+4. Click the access point **without** a cable, *Settings*, and choose its parent. Without a choice it picks one itself.
+
+This works between these access points, a [Linksys MR8300](../mr8300/README.md) as parent, and UniFi's own. As far as possible: *Transmit Power* on **High** or **Auto**, *Channel* on **Auto**, and 40 MHz in place of 80 on 5 GHz.
+The access point then sends as strong as the law of your country allows on that channel, and not more. It leaves out the channels with radar, so for the longest distance on 5 GHz the MR8300 is the better parent.
+
+## WiFiman
+
+The WiFiman app, and other programs that look for UniFi devices, see it under its UniFi name from version 1.1.3 on. Before, WiFiman went by the maker of the MAC address and called it a TP-Link.
 
 ## The light
 
@@ -110,7 +125,7 @@ As a UniFi access point, with orange for its white and green for its blue:
 
 | | |
 | --- | --- |
-| orange, flashing each half second | starting; or, once adopted, UniFi does not answer yet |
+| orange, flashing each half second | starting; or, once adopted, waiting for UniFi, at most three minutes (then it shows its normal light, also without UniFi) |
 | orange | started, ready to be adopted |
 | green | adopted and running |
 | green, off for a moment every 5 seconds | no cable and no mesh link |
@@ -134,7 +149,7 @@ downloads the new version from this repository, checks it and installs it. The W
 
 On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates: then nothing is looked for or installed, also not when
 UniFi asks. *Firmware* shows the newest version and has the buttons. UniFi's dialog names a version of Ubiquiti; what is
-installed is always the one from here. [How it works, and what it sends](../UPDATES.md).
+installed is always the one from here. Does UniFi offer a version of Ubiquiti while there is nothing new here? Then the access point says that it has it, and changes nothing. [How it works, and what it sends](../UPDATES.md).
 
 ### Update by hand
 
@@ -158,6 +173,16 @@ Can the page not do it, because the image is so old that it has none? By SSH:
     ssh root@<address>
     echo /etc/unifi-openwrt/ >> /etc/sysupgrade.conf      # keeps the adoption
     sysupgrade /tmp/eap245v3-update.bin
+
+### The *Update* button of UniFi does nothing?
+
+Up to version 1.1.2 the update could stop because the access point had too little free memory (it has 128 MB). Then the light flashed, and the old version came back. An old version cannot repair that itself, so once:
+
+1. Restart the access point, so that its memory is empty, and wait two minutes.
+2. Open its web page, *Firmware*, and press **Update** at once. The page also says why when it does not work.
+3. Still not? Install the file by hand, [as above](#update-by-hand).
+
+From 1.1.3 on it makes room by itself, and tries again after one, five and fifteen minutes.
 
 ## Back to TP-Link's firmware
 

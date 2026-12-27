@@ -40,6 +40,71 @@ index c3e9538..c4609c4 100644
 +	}
 +	return n
 +}
+diff --git a/cmd/uow/answers_test.go b/cmd/uow/answers_test.go
+new file mode 100644
+index 0000000..a6a097c
+--- /dev/null
++++ b/cmd/uow/answers_test.go
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package main
++
++import (
++	"net"
++	"testing"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/discovery"
++)
++
++// The AP answers on its own address, follows when that changes, and announces
++// itself through the same socket without closing it.
++func TestAnswersFollowTheAddress(t *testing.T) {
++	ip := net.IPv4(127, 0, 0, 1).To4()
++	_, own, _ := net.ParseCIDR("127.0.0.0/8")
++	r := &answers{lan: func() (net.IP, *net.IPNet) { return ip, own },
++		who: func() discovery.Identity {
++			return discovery.Identity{MAC: net.HardwareAddr{2, 0, 0, 0, 0, 1}, Model: "U7PG2", Version: "6.8.2.15592"}
++		}}
++	r.follow()
++	if r.conn == nil {
++		t.Skip("port 10001 is taken on this computer")
++	}
++	defer func() { r.conn.Close() }()
++	ask := func(to net.IP) bool {
++		c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: to, Port: discovery.Port})
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer c.Close()
++		c.SetDeadline(time.Now().Add(time.Second))
++		c.Write([]byte{2, 0, 0, 0})
++		b := make([]byte, 600)
++		n, err := c.Read(b)
++		return err == nil && n > 20 && b[1] == 6
++	}
++	if !ask(ip) {
++		t.Fatal("no answer")
++	}
++	if r.socket(net.IPv4(127, 0, 0, 9)) != nil {
++		t.Fatal("a socket for an address that is not the AP's")
++	}
++	discovery.SenderOn(r.socket(ip)).Close()
++	if !ask(ip) {
++		t.Fatal("no answer after the announcements stopped")
++	}
++	old := ip
++	ip = net.IPv4(127, 0, 0, 2).To4()
++	r.follow()
++	if !ask(ip) || ask(old) {
++		t.Fatal("it did not move to the new address")
++	}
++	var none *answers
++	if none.socket(ip) != nil {
++		t.Fatal("no answers, no socket")
++	}
++}
 diff --git a/cmd/uow/cipher_test.go b/cmd/uow/cipher_test.go
 new file mode 100644
 index 0000000..8269387

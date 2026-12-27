@@ -43,6 +43,8 @@ access point [dead](https://forum.openwrt.org/t/eap225-v3-no-dhcp-after-openwrt-
 Then open `http://<address>` once, user **admin**, password **admin**, and choose a password of your own. On this page you also set
 the controller by hand, choose how it gets updates, or go back to TP-Link's firmware with one button.
 
+[Meshing](../eap245/README.md#meshing), [WiFiman](../eap245/README.md#wifiman), and [what to do when the *Update* button does nothing](../eap245/README.md#the-update-button-of-unifi-does-nothing): the same as on the EAP245.
+
 ## Update by hand
 
 It [updates itself](../eap245/README.md#updates) from its web page, or with UniFi's *Update* button. Without internet, or with *No updates*, do this:
