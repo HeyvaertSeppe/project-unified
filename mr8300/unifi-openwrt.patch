@@ -4412,10 +4412,10 @@ index 0000000..5b37321
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index e655e39..04f79d9 100644
+index 5c45b87..49082a1 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
-@@ -293,8 +293,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
+@@ -319,8 +319,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
  const el=(t,text,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;return e}
  let st=null, page='overview', timer=0, sum='', product='Access point', ctouched=false
  
@@ -4426,8 +4426,8 @@ index e655e39..04f79d9 100644
   if(data!==undefined){o.method='POST';o.body=JSON.stringify(data)}
   let r
   try{r=await fetch('/api/'+path,o)}catch(e){throw Error('The access point does not answer.')}
-@@ -436,15 +437,20 @@ act('#forget','Forget the controller? The access point then looks for one again.
- act('#reset','Reset everything? You sign in with admin / admin afterwards.',async()=>{await api('reset',{});wait('Resetting','This page comes back by itself. Its address can change.',180)})
+@@ -487,15 +488,20 @@ async function measure(data){
+ $('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
  
  // updates: what is going on may have been started in UniFi or by the clock
 -let fast=0
@@ -4450,7 +4450,7 @@ index e655e39..04f79d9 100644
    'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
   $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
   if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
-@@ -455,7 +461,7 @@ async function updates(u){
+@@ -506,7 +512,7 @@ async function updates(u){
   $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
   $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
   clearTimeout(fast)
@@ -4459,7 +4459,7 @@ index e655e39..04f79d9 100644
   if(d.what)fast=setTimeout(updates,1200)
  }
  $('#oshow').onclick=()=>show('firmware')
-@@ -472,7 +478,7 @@ $('#sgo').onclick=async()=>{
+@@ -523,7 +529,7 @@ $('#sgo').onclick=async()=>{
   $('#serr').hidden=true;$('#sgo').disabled=true
   try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
  }
@@ -4468,7 +4468,7 @@ index e655e39..04f79d9 100644
  
  // firmware
  const drop=$('#drop')
-@@ -512,7 +518,7 @@ $('#install').onclick=async()=>{
+@@ -563,7 +569,7 @@ $('#install').onclick=async()=>{
   }catch(e){bad(e.message)}
   $('#install').disabled=false
  }
@@ -4477,7 +4477,7 @@ index e655e39..04f79d9 100644
   clearInterval(timer);reset()
   $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
   const t0=Date.now(),bar=$('#wbar i')
-@@ -522,6 +528,9 @@ function wait(title,text,secs,leave){
+@@ -573,6 +579,9 @@ function wait(title,text,secs,leave){
    bar.style.width=Math.min(100,100*s/secs)+'%'
    if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
    if(s<8)return
@@ -4577,7 +4577,7 @@ index edce1b6..b7b1ef2 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 4095fd5..fa8d9cc 100644
+index 1532f41..b6abdfd 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -51,7 +51,7 @@ const (
@@ -4589,7 +4589,7 @@ index 4095fd5..fa8d9cc 100644
  	reserveRAM = 16 << 20 // what sysupgrade needs besides the file
  	leastRAM   = 5 << 20  // the same, after everything that can be missed has stopped
  
-@@ -104,10 +104,20 @@ type upload struct {
+@@ -106,10 +106,20 @@ type upload struct {
  	path    string
  }
  
@@ -4611,7 +4611,7 @@ index 4095fd5..fa8d9cc 100644
  		Run: func(name string, args ...string) ([]byte, error) {
  			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
  			defer cancel()
-@@ -131,6 +141,10 @@ func (s *Server) Handler() http.Handler {
+@@ -133,6 +143,10 @@ func (s *Server) Handler() http.Handler {
  	mux := http.NewServeMux()
  	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
  		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -4622,16 +4622,16 @@ index 4095fd5..fa8d9cc 100644
  		w.Write(page)
  	})
  	mux.HandleFunc("GET /api/hello", s.hello)
-@@ -147,6 +161,8 @@ func (s *Server) Handler() http.Handler {
+@@ -149,6 +163,8 @@ func (s *Server) Handler() http.Handler {
  	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
  	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
  	mux.HandleFunc("POST /api/original", s.with(false, s.original))
 +	mux.HandleFunc("/api/gateway", s.with(false, s.half))
 +	mux.HandleFunc("/api/adblock", s.with(false, s.adblock))
+ 	mux.HandleFunc("GET /api/speed", s.with(false, s.speedState))
+ 	mux.HandleFunc("POST /api/speed", s.with(false, s.speedDo))
  	mux.HandleFunc("POST /api/reboot", s.with(false, s.reboot))
- 	mux.HandleFunc("POST /api/reset", s.with(false, s.reset))
- 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-@@ -245,6 +261,9 @@ func (s *Server) product() string {
+@@ -249,6 +265,9 @@ func (s *Server) product() string {
  	b := s.read("/tmp/sysinfo/board_name")
  	_, b, _ = strings.Cut(b, ",")
  	b, _, _ = strings.Cut(b, "-v")
@@ -4641,7 +4641,7 @@ index 4095fd5..fa8d9cc 100644
  	if b == "" {
  		return "Access point"
  	}
-@@ -454,7 +473,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+@@ -458,7 +477,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
  	}
  	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
  		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
@@ -4654,7 +4654,7 @@ index 4095fd5..fa8d9cc 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -686,7 +709,11 @@ func (s *Server) state() (st struct {
+@@ -690,7 +713,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -4667,7 +4667,7 @@ index 4095fd5..fa8d9cc 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -872,6 +899,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -876,6 +903,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -4679,7 +4679,7 @@ index 4095fd5..fa8d9cc 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -971,7 +1003,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -975,7 +1007,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {
@@ -4688,7 +4688,7 @@ index 4095fd5..fa8d9cc 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
-@@ -987,7 +1019,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -991,7 +1023,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  // network and this program.
  func (s *Server) flash(args ...string) error {
  	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))

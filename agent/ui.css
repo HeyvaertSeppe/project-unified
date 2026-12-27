@@ -58,6 +58,16 @@ dt{color:var(--soft)}
 dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #pfacts{max-width:460px}
 #phint{margin-top:12px}
+.meters{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0 6px}
+.meters span{display:block;color:var(--soft);font-size:13px;font-weight:600}
+.meters b{font-size:34px;line-height:1.2;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.meters i{font-style:normal;color:var(--soft);margin-left:5px}
+.meters .on b{color:var(--blue)}
+@media (max-width:520px){.meters b{font-size:25px}.meters i{display:block;margin:0}}
+.trace{display:block;width:100%;height:110px;border-bottom:1px solid var(--line)}
+.trace polyline{fill:none;stroke:var(--blue);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.trace .tup{stroke:var(--ok)}
+.says{margin-top:10px}.says:empty{display:none}
 .bar{height:6px;border-radius:3px;background:var(--field);overflow:hidden;margin-top:14px}
 .bar i{display:block;height:100%;width:0;background:var(--blue)}
 .face{overflow-x:auto;padding:3px;margin:0 -3px}

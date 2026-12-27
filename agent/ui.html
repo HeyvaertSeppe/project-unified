@@ -32,6 +32,7 @@
   <nav aria-label="Pages">
    <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="6" width="15" height="8" rx="2"/><path d="M6 9v2M9 9v2M12 9v2"/></svg>Overview</button>
    <button data-p="portpage"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 4h12v9h-3v3H7v-3H4z"/></svg>Ports</button>
+   <button data-p="speed"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.2 15.5a7.5 7.5 0 1 1 11.6 0"/><path d="M10 11l3.2-3.8"/></svg>Speed test</button>
    <button data-p="unifi"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="14.5" r="1.6"/><path d="M6.4 11a5.2 5.2 0 0 1 7.2 0M3.6 8a9.2 9.2 0 0 1 12.8 0"/></svg>UniFi</button>
    <button data-p="settings"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h7M14.5 6H17M3 14h2.5M10 14h7"/><circle cx="12.2" cy="6" r="2.2"/><circle cx="7.8" cy="14" r="2.2"/></svg>Settings</button>
    <button data-p="logpage"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h12M4 10h12M4 15h7"/></svg>Log</button>
@@ -56,6 +57,13 @@
     <div class="card"><div class="face"></div></div>
     <div class="card" id="port" hidden><h2 id="pname"></h2><dl id="pfacts"></dl><p class="soft" id="phint"></p><div class="row" id="pdo"></div></div>
     <div class="card scroll"><table><thead><tr><th>Port<th>Name<th>Link<th>VLAN<th>Power<th class="n">Clients</tr></thead><tbody id="plist"></tbody></table></div>
+   </section>
+
+   <section id="speed" hidden>
+    <h1>Speed test</h1>
+    <div class="card" id="here"><h2>From your computer, through this switch, to the internet</h2><p class="soft">What a device on your network gets. On Wi-Fi this measures the Wi-Fi as well. It takes about 20 seconds and fills your internet line meanwhile.</p></div>
+    <div class="card" id="self"><h2>From the switch itself to the internet</h2><p class="soft">Its small processor has to do this alone, so it stays far below what the ports can do: those go past the processor. Use it to see whether the switch has internet, not how fast your line is.</p></div>
+    <p class="soft">The other side is a server of <a href="https://speed.cloudflare.com" target="_blank" rel="noreferrer noopener">Cloudflare</a>, close to you. It sees your internet address, as every website does. On a line of 100 Mbps one test uses some 250 MB.</p>
    </section>
 
    <section id="unifi" hidden>

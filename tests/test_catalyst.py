@@ -21,10 +21,12 @@ import aes   # noqa: E402
 import agent   # noqa: E402
 import controller   # noqa: E402
 import models   # noqa: E402
+import pace   # noqa: E402
 import find   # noqa: E402
 import inform   # noqa: E402
 import ios   # noqa: E402
 import ports as extra   # noqa: E402
+import speed   # noqa: E402
 import translate   # noqa: E402
 import update   # noqa: E402
 import web   # noqa: E402
@@ -647,6 +649,37 @@ class Dashboard(Base):
             self.cookie = m.group(1)
         c.close()
         return r.status, raw
+
+    def test_speed(self):
+        self.assertEqual((self.call("/api/speed")[0], self.call("/api/speed", {"do": "start"})[0]), (401, 401))
+        self.call("/api/login", {"password": "correct horse"})
+        self.assertEqual(self.call("/api/speed", {"do": "all"})[0], 400)
+        p = pace.Pace(10)          # on each of the four connections
+        self.a.speed = speed.Speed(p.host, .4, 1.6)
+
+        def go():
+            self.assertEqual(self.call("/api/speed", {"do": "start"})[0], 200)
+            seen = []
+            for _ in range(200):
+                r = json.loads(self.call("/api/speed")[1].decode())
+                if not r["doing"]:
+                    return seen, r
+                seen.append((r["doing"], r["now"]))
+                time.sleep(.05)
+        seen, r = go()
+        self.assertEqual((r["error"], r["percent"]), ("", 100))
+        self.assertTrue(33 < r["down"] < 47 and 30 < r["up"] < 50 and 0 < r["ping"] < 200 and r["used"] > 5e6, r)
+        self.assertTrue([1 for d, now in seen if d == "down" and now > 20] and [1 for d, now in seen if d == "up" and now > 20], seen)
+        p.refuse = 429
+        self.assertIn("wants a pause", go()[1]["error"])
+        p.refuse = 0
+        self.call("/api/speed", {"do": "start"})
+        self.call("/api/speed", {"do": "stop"})
+        time.sleep(.7)
+        self.assertEqual(self.a.speed.status()["error"], "Stopped.")
+        p.s.server_close()
+        self.a.speed = speed.Speed("127.0.0.1:1")
+        self.assertIn("does not answer", go()[1]["error"])
 
     def test_login_and_settings(self):
         self.a.cycle()

@@ -314,6 +314,21 @@ class Agent2960(unittest.TestCase):
         self.assertTrue(out.startswith("id=%d\n" % self.n) and out.endswith("\nend\n"), out)
         return out.split("\n", 1)[1][:-5].strip()
 
+    def test_speed(self):
+        import pace
+        p = pace.Pace(24)
+        with open(self.d + "/unifi2960x.set", "a") as f:
+            f.write("speed=%s\n" % p.host)
+        t = self.web("speed", "x", "x")
+        m = re.match(r"delay +([\d.]+) ms\ndownload +([\d.]+) Mbps\nupload +([\d.]+) Mbps\nused +(\d+) MB$", t)
+        self.assertTrue(m, t)
+        self.assertTrue(20 < float(m.group(2)) < 27 and 19 < float(m.group(3)) < 28 and float(m.group(1)) < 100, t)
+        p.refuse = 429
+        self.assertIn("Not done: the test server wants a pause", self.run_agent(4, ("speed",)))
+        with open(self.d + "/unifi2960x.set", "a") as f:
+            f.write("speed=127.0.0.1:1\n")
+        self.assertIn("Not done: the test server does not answer", self.web("speed", "x", "x"))
+
     def test_page_switches_ports(self):
         self.set("off")
         self.assertEqual(self.web("port", "Gi1-0-6", "poeoff"), "Done.")

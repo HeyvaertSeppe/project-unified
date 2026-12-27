@@ -21,12 +21,13 @@ import find
 import inform
 import ios
 import ports as extra
+import speed
 import translate
 import update
 from inform import urlsplit
 from ios import is_ip
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required
 # one (com.ubnt.data, UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has,
 # and requires what no version is, until there is a new version of the agent.
@@ -144,7 +145,7 @@ class Agent(object):
         self.synced_t, self.stuck, self.search_t, self.search, self.found, self.said = None, None, 0, None, [], ""
         self.known_t, self.heard = 0, time.time()
         self.contact, self.last_ok, self.rejected, self.locating, self.interval = "not started", None, 0, False, 10
-        self.boot, self.updater = time.time(), update.Updater(self, VERSION)
+        self.boot, self.updater, self.speed = time.time(), update.Updater(self, VERSION), speed.Speed()
 
     # --- small things ------------------------------------------------------------------------------------------
     def log(self, text, *args):

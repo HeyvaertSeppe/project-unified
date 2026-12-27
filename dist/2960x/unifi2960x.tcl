@@ -466,7 +466,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.6.4
+set VERSION 2.6.5
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -2351,6 +2351,7 @@ proc usage {} {
     say "unifi pace fast|calm how often it reports to UniFi; calm asks less of the switch"
     say "unifi update         look for a new version of this agent; unifi update install puts it in place"
     say "unifi update offer|auto|off   show new versions in UniFi, install them at night, or no updates at all"
+    say "unifi speed          how fast the switch itself reaches the internet"
     say "unifi test           how fast this switch does the encryption"
 }
 proc show_plan {} {
@@ -2368,6 +2369,7 @@ proc show_plan {} {
 proc console {words} {
     global SET ST SW UPLINK VERSION OUT
     set a [lindex $words 1]
+    if {[string equal [lindex $words 0] speed]} { load_set; if {[catch {speed_test} e]} { say "Not done: $e" }; return }
     if {[string equal [lindex $words 0] update]} { load_set; load_upd } elseif {[catch {start} e]} { say "Problem: $e"; return }
     switch -exact -- [lindex $words 0] {
         status {
@@ -2437,6 +2439,63 @@ proc console {words} {
         default { usage }
     }
 }
+proc speed_open {} {
+    global SET SPEEDHOST
+    set hosts [list speed.cloudflare.com 162.159.140.220 172.66.0.218]; set port 80
+    if {[info exists SET(speed)]} { foreach {hosts port} [split $SET(speed) :] break }
+    if {[info exists SPEEDHOST]} { set hosts [list $SPEEDHOST] }
+    foreach h $hosts { if {![catch {socket $h $port} s]} { set SPEEDHOST $h; fconfigure $s -translation binary -buffering full -buffersize 16384; return $s } }
+    error "the test server does not answer. Does the switch have internet? (ip default-gateway or a default route, and ip name-server)"
+}
+proc speed_ask {s line more} { puts -nonewline $s "$line HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: unifi-agent\r\n$more\r\n"; flush $s }
+proc speed_head {s} {
+    set first [gets $s]
+    while {[string length [string trim [set l [gets $s]]]]} {}
+    if {![regexp {^HTTP/[0-9.]+ ([0-9]+)} $first x code]} { error "the test server gives no proper answer" }
+    if {$code == 429} { error "the test server wants a pause after many tests. Try again in some minutes" }
+    if {$code != 200} { error "the test server refused it (answer $code). Try again later" }
+}
+proc speed_count {up secs} {
+    set size [expr {$up ? 50000000 : 10000000}]; set zeros [binary format x8192]; set all 0; set began [clock seconds]; set from 0; set s ""; set left 0; set idle 0
+    set bad [catch {
+        while {1} {
+            if {!$left} {
+                catch {close $s}; set s [speed_open]; set left $size
+                if {$up} { speed_ask $s "POST /__up" "Content-Type: application/octet-stream\r\nContent-Length: $size\r\n"
+                } else { speed_ask $s "GET /__down?bytes=$size" ""; speed_head $s; fconfigure $s -blocking 0 }
+            }
+            if {$up} { set n [expr {$left < 8192 ? $left : 8192}]; puts -nonewline $s [string range $zeros 0 [expr {$n - 1}]]; flush $s
+            } else {
+                set n [string length [read $s 8192]]
+                if {!$n} { if {[eof $s]} { set left 0; if {[incr idle] > 50} { error "the test server hangs up" }; continue }; after 10 } else { set idle 0 }
+            }
+            incr all $n; incr left -$n
+            set now [clock seconds]
+            if {!$from} { if {$now - $began >= 2} { set from $now; set was $all } } elseif {$now - $from >= $secs} break
+        }
+    } e]
+    catch {close $s}
+    if {$bad} { error $e }
+    if {$all == $was} { error "nothing comes through from the test server" }
+    return [list [expr {$all - $was}] [expr {$now - $from}] $all]
+}
+proc speed_test {} {
+    set best 0
+    for {set i 0} {$i < 5} {incr i} {
+        set s [speed_open]
+        set bad [catch {time {speed_ask $s "GET /__down?bytes=0" ""; speed_head $s}} us]; catch {close $s}
+        if {$bad} { error $us }
+        set us [lindex $us 0]; if {$i && ($us < $best || !$best)} { set best $us }
+    }
+    say "delay     [format %.1f [expr {$best / 1000.0}]] ms"
+    set used 0.0
+    foreach {word up} {download 0 upload 1} {
+        foreach {n secs all} [speed_count $up 6] break
+        set used [expr {$used + $all / 1000000.0}]
+        say "$word [string range "    " [expr {[string length $word] - 5}] end][format %.2f [expr {$n * 8.0 / 1000000.0 / $secs}]] Mbps"
+    }
+    say "used      [format %.0f $used] MB"
+}
 proc web {id what a b} {
     global OUT SET SW UPLINK FLASH POE
     if {![regexp {^[0-9]+$} $id]} return
@@ -2466,7 +2525,7 @@ proc web {id what a b} {
             say "Done."
         } elseif {[string equal $what reload]} { reload "the page of the switch"
         } elseif {[string equal $what test]} { say "Done."
-        } elseif {[lsearch {plan backup apply uplink controller forget pace restart update} $what] >= 0} {
+        } elseif {[lsearch {plan backup apply uplink controller forget pace restart update speed} $what] >= 0} {
             regsub -all -- - $a / a
             console [list $what $a]
         } else { error "unknown request" }

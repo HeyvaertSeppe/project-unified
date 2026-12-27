@@ -88,7 +88,7 @@ def handler(a):
             for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", str(len(body))),
                          ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
                          ("Referrer-Policy", "no-referrer"),
-                         ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                         ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://speed.cloudflare.com; "
                           "img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")) + tuple(extra):
                 self.send_header(k, v)
             self.end_headers()
@@ -106,11 +106,11 @@ def handler(a):
             if path in FILES:
                 with open(os.path.join(HERE, FILES[path][0]), "rb") as fh:
                     return self.reply(200, fh.read(), FILES[path][1])
-            if path != "/api/status":
+            if path not in ("/api/status", "/api/speed"):
                 return self.reply(404, {"error": "not found"})
             if not self.session():
                 return self.reply(401, {"error": "sign in", "no_password": not a.cfg["web_password"]})
-            return self.reply(200, a.status())
+            return self.reply(200, a.speed.status() if path == "/api/speed" else a.status())
 
         def do_POST(self):
             if self.headers.get("X-Agent") != "1":
@@ -178,6 +178,13 @@ def handler(a):
                     raise ValueError(update.OFF[0].upper() + update.OFF[1:])
                 elif not a.updater.start(data["do"]):
                     raise ValueError("It is busy with that already")
+            elif self.path == "/api/speed":
+                if data.get("do") == "start":
+                    a.speed.start()
+                elif data.get("do") == "stop":
+                    a.speed.stop()
+                else:
+                    raise ValueError("Unknown request")
             elif self.path in ("/api/sync", "/api/reset", "/api/save", "/api/backup", "/api/reload"):
                 a.queue(self.path[5:])
             else:

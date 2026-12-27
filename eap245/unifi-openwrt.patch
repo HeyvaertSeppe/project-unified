@@ -6635,10 +6635,10 @@ index 0000000..3cdcae3
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..e655e39
+index 0000000..5c45b87
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,585 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -6753,6 +6753,16 @@ index 0000000..e655e39
 +.line button{flex:none}
 +pre{margin:0;font:12px/1.6 ui-monospace,Consolas,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto}
 +.narrow{max-width:360px}
++.meters{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0 6px}
++.meters span{display:block;color:var(--soft);font-size:13px;font-weight:600}
++.meters b{font-size:34px;line-height:1.2;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
++.meters i{font-style:normal;color:var(--soft);margin-left:5px}
++.meters .on b{color:var(--blue)}
++@media (max-width:520px){.meters b{font-size:25px}.meters i{display:block;margin:0}}
++.trace{display:block;width:100%;height:110px;border-bottom:1px solid var(--line)}
++.trace polyline{fill:none;stroke:var(--blue);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
++.trace #tup{stroke:var(--ok)}
++#ssays{margin-top:10px;min-height:21px}.card>.foot{font-size:13px;margin-top:16px}
 +.offer{display:flex;gap:16px;align-items:center;justify-content:space-between;border-color:var(--blue)}
 +.offer button{flex:none}
 +details{margin-top:16px}
@@ -6814,6 +6824,7 @@ index 0000000..e655e39
 + <div class="app">
 +  <nav aria-label="Pages">
 +   <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2.8"/></svg>Overview</button>
++   <button data-p="speed"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.2 15.5a7.5 7.5 0 1 1 11.6 0"/><path d="M10 11l3.2-3.8"/></svg>Speed test</button>
 +   <button data-p="firmware"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V3.5M6.2 7 10 3.2 13.8 7M3.5 13v3.5h13V13"/></svg>Firmware</button>
 +   <button data-p="settings"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h7M14.5 6H17M3 14h2.5M10 14h7"/><circle cx="12.2" cy="6" r="2.2"/><circle cx="7.8" cy="14" r="2.2"/></svg>Settings</button>
 +   <button data-p="log"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h12M4 10h12M4 15h7"/></svg>Log</button>
@@ -6837,6 +6848,21 @@ index 0000000..e655e39
 +     <div class="card"><h2>Ports</h2><dl id="ports"></dl></div>
 +    </div>
 +    <div class="card"><h2>Radios</h2><div class="scroll"><table><thead><tr><th>Band<th>Channel<th>Width<th>Power<th>Wi-Fi networks<th class="n">Clients</tr></thead><tbody id="radios"></tbody></table></div><p class="soft" id="mesh"></p></div>
++   </section>
++
++   <section id="speed" hidden>
++    <h1>Speed test</h1>
++    <div class="card">
++     <h2>From this access point to the internet</h2>
++     <p class="soft">Measured by the access point itself, with its own cable or mesh. So Wi-Fi between you and it does not count. It takes about 20 seconds and fills your internet line meanwhile.</p>
++     <div class="meters"><div><span>Download</span><b id="sdown">&ndash;</b><i>Mbps</i></div><div><span>Upload</span><b id="sup">&ndash;</b><i>Mbps</i></div><div><span>Delay</span><b id="sping">&ndash;</b><i>ms</i></div></div>
++     <svg class="trace" id="strace" viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden="true"><polyline id="tdown"/><polyline id="tup"/></svg>
++     <div class="bar" id="sbar"><i></i></div>
++     <p class="soft" id="ssays" role="status"></p>
++     <p class="note bad" id="sbad" role="alert" hidden></p>
++     <div class="row"><button id="sgo2">Start</button></div>
++     <p class="soft foot">The other side is a server of <a href="https://speed.cloudflare.com" target="_blank" rel="noreferrer noopener">Cloudflare</a>, close to you. It sees your internet address, as every website does. One test uses the data that fits in 20 seconds: on a line of 100 Mbps some 250 MB.</p>
++    </div>
 +   </section>
 +
 +   <section id="firmware" hidden>
@@ -6980,7 +7006,7 @@ index 0000000..e655e39
 + all('main>section').forEach(s=>s.hidden=s.id!=p)
 + all('nav button').forEach(b=>b.dataset.p==p?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
 + if(p=='log')api('log',undefined,true).then(t=>{const l=$('#logtext');l.textContent=t||'Nothing yet.';l.scrollTop=l.scrollHeight}).catch(e=>$('#logtext').textContent=e.message)
-+ else status()
++ else{status();if(p=='speed')measure()}
 +}
 +all('nav button').forEach(b=>b.onclick=()=>show(b.dataset.p))
 +
@@ -7075,6 +7101,31 @@ index 0000000..e655e39
 +act('#reboot','Restart the access point?',async()=>{await api('reboot',{});wait('Restarting','This page comes back by itself.',120)})
 +act('#forget','Forget the controller? The access point then looks for one again.',async()=>{await api('controller',{address:'',forget:true});ctouched=false;show('overview')})
 +act('#reset','Reset everything? You sign in with admin / admin afterwards.',async()=>{await api('reset',{});wait('Resetting','This page comes back by itself. Its address can change.',180)})
++
++// the speed test: the device measures, this page only looks on
++let sline={down:[],up:[]},stimer=0
++const mbit=x=>x>=100?Math.round(x):x>=10?x.toFixed(1):x.toFixed(2)
++async function measure(data){
++ clearTimeout(stimer)
++ let r
++ try{r=await api('speed',data,false,8)}catch(e){
++  if(data){$('#sbad').textContent=e.message;$('#sbad').hidden=false}
++  if(page=='speed'&&$('#sgo2').dataset.on)stimer=setTimeout(measure,1500) // a full line can cost an answer
++  return}
++ const on=r.doing
++ if(on=='ping')sline={down:[],up:[]}
++ if(on=='down'||on=='up')sline[on].push([r.percent,r.now])
++ const most=Math.max(1,...sline.down.concat(sline.up).map(p=>p[1]))*1.08
++ for(const k of['down','up'])$('#t'+k).setAttribute('points',sline[k].map(([x,y])=>(x*6).toFixed(1)+','+(108-y/most*104).toFixed(1)).join(' '))
++ const put=(id,done,now)=>{$(id).textContent=done?mbit(done):now?mbit(r.now):'\u2013';$(id).parentNode.className=now?'on':''}
++ put('#sdown',r.down,on=='down');put('#sup',r.up,on=='up');$('#sping').textContent=r.ping?r.ping.toFixed(r.ping<10?1:0):'\u2013'
++ $('#sbar').hidden=!on;$('#sbar i').style.width=r.percent+'%'
++ $('#ssays').textContent=on?{ping:'Asking the server',down:'Downloading',up:'Uploading'}[on]:r.time&&!r.error?'Tested on '+day(r.time*1000)+'. It used '+Math.round(r.used/1e6)+' MB.'+(r.cpu>=93?' The processor of this device was fully busy: the line itself can be faster.':''):''
++ $('#sbad').hidden=!r.error||r.error=='Stopped.';$('#sbad').textContent=r.error
++ $('#sgo2').textContent=on?'Stop':r.time?'Test again':'Start';$('#sgo2').dataset.on=on||''
++ if(on&&page=='speed')stimer=setTimeout(measure,400)
++}
++$('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
 +
 +// updates: what is going on may have been started in UniFi or by the clock
 +let fast=0
@@ -7173,6 +7224,434 @@ index 0000000..e655e39
 +</script>
 +</body>
 +</html>
+diff --git a/internal/webui/speed.go b/internal/webui/speed.go
+new file mode 100644
+index 0000000..31c5b17
+--- /dev/null
++++ b/internal/webui/speed.go
+@@ -0,0 +1,333 @@
++package webui
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"io"
++	"log"
++	"net"
++	"net/http"
++	"net/http/httptrace"
++	"os"
++	"strconv"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++// The speed test: how fast this device itself reaches the internet, against
++// the servers of Cloudflare's own test (speed.cloudflare.com). Ookla does not
++// allow its program on routers. The data are zeros and are thrown away, so
++// this goes without encryption: that would only measure the processor.
++
++const (
++	speedHost  = "http://speed.cloudflare.com"
++	speedLines = 4         // at the same time
++	speedDown  = 25000000  // one request; more than some ten million is refused at times, then it asks for less
++	speedUp    = 10000000  //
++	speedMost  = 600000000 // for one direction, so that a very fast line does not cost gigabytes
++)
++
++type speedResult struct {
++	Doing   string  `json:"doing"` // "", "ping", "down" or "up"
++	Percent int     `json:"percent"`
++	Now     float64 `json:"now"` // Mbps, at this moment
++	Ping    float64 `json:"ping"`
++	Down    float64 `json:"down"`
++	Up      float64 `json:"up"`
++	CPU     int     `json:"cpu"`  // the busiest it was, in percent
++	Used    int64   `json:"used"` // bytes
++	Time    int64   `json:"time"` // when it was ready
++	Error   string  `json:"error"`
++}
++
++type speed struct {
++	mu   sync.Mutex
++	r    speedResult
++	stop context.CancelFunc
++
++	host        string        // for the tests
++	warm, count time.Duration // not counted, and counted
++}
++
++func (t *speed) state() speedResult { t.mu.Lock(); defer t.mu.Unlock(); return t.r }
++
++func (t *speed) set(f func(*speedResult)) { t.mu.Lock(); f(&t.r); t.mu.Unlock() }
++
++func (s *Server) speedState(w http.ResponseWriter, r *http.Request) { answer(w, s.speed.state()) }
++
++func (s *Server) speedDo(w http.ResponseWriter, r *http.Request) {
++	var in struct{ Do string }
++	if !body(w, r, &in) {
++		return
++	}
++	t := &s.speed
++	switch in.Do {
++	case "start":
++		s.mu.Lock()
++		busy := s.lock != nil || s.flashing
++		s.mu.Unlock()
++		if busy {
++			fail(w, http.StatusConflict, "An update is going on. Try again when it is ready.")
++			return
++		}
++		t.mu.Lock()
++		if t.r.Doing == "" {
++			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
++			t.r, t.stop = speedResult{Doing: "ping"}, cancel
++			go func() { defer cancel(); t.run(ctx, func() (int64, int64) { return busyTime(s.read("/proc/stat")) }) }()
++		}
++		t.mu.Unlock()
++	case "stop":
++		t.mu.Lock()
++		if t.stop != nil {
++			t.stop()
++		}
++		t.mu.Unlock()
++	default:
++		fail(w, http.StatusBadRequest, "Unknown request.")
++		return
++	}
++	s.speedState(w, r)
++}
++
++// busyTime reads what the processor did since the start, out of /proc/stat.
++func busyTime(stat string) (busy, all int64) {
++	l, _, _ := strings.Cut(stat, "\n")
++	for i, f := range strings.Fields(l) {
++		n, _ := strconv.ParseInt(f, 10, 64)
++		if i == 0 || i > 8 {
++			continue
++		}
++		all += n
++		if i != 4 && i != 5 { // idle, and waiting for a disk
++			busy += n
++		}
++	}
++	return busy, all
++}
++
++func (t *speed) run(ctx context.Context, cpu func() (int64, int64)) {
++	host, warm, count := t.host, t.warm, t.count
++	if host == "" {
++		host, warm, count = speedHost, 2*time.Second, 8*time.Second
++	}
++	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: speedLines, MaxConnsPerHost: speedLines, DisableCompression: true, WriteBufferSize: 64 << 10,
++		ReadBufferSize: 64 << 10, ResponseHeaderTimeout: 15 * time.Second, DialContext: (&net.Dialer{Timeout: 6 * time.Second}).DialContext}
++	defer tr.CloseIdleConnections()
++	c := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
++
++	err := func() error {
++		ms, err := t.ping(ctx, c, host)
++		if err != nil {
++			return err
++		}
++		t.set(func(r *speedResult) { r.Ping, r.Doing = ms, "down" })
++		down, err := t.measure(ctx, warm, count, 0, cpu, func(ctx context.Context, n *atomic.Int64) error { return get(ctx, c, host, n) })
++		if err != nil {
++			return err
++		}
++		t.set(func(r *speedResult) { r.Down, r.Doing, r.Percent, r.Now = down, "up", 50, 0 })
++		up, err := t.measure(ctx, warm, count, 50, cpu, func(ctx context.Context, n *atomic.Int64) error { return put(ctx, c, host, n) })
++		if err != nil {
++			return err
++		}
++		t.set(func(r *speedResult) { r.Up = up })
++		return nil
++	}()
++	t.set(func(r *speedResult) {
++		r.Doing, r.Now, r.Time = "", 0, time.Now().Unix()
++		if err != nil {
++			r.Error = plainly(ctx, err)
++			return
++		}
++		r.Percent = 100
++		log.Printf("WEB: speed test: %.1f Mbps down, %.1f Mbps up, %.0f ms", r.Down, r.Up, r.Ping)
++	})
++}
++
++var errFull = errors.New("full")
++
++type refused int
++
++func (e refused) Error() string { return fmt.Sprintf("answer %d", int(e)) }
++
++func plainly(ctx context.Context, err error) string {
++	var dns *net.DNSError
++	var no refused
++	switch {
++	case errors.Is(ctx.Err(), context.Canceled):
++		return "Stopped."
++	case errors.As(err, &dns):
++		return "The name of the test server cannot be found. Does this device have internet?"
++	case errors.As(err, &no) && no == http.StatusTooManyRequests:
++		return "The test server wants a pause after many tests. Try again in some minutes."
++	case errors.As(err, &no):
++		return "The test server refused it (" + no.Error() + "). Try again later."
++	}
++	return "The test server does not answer. Does this device have internet?"
++}
++
++func ask(ctx context.Context, c *http.Client, method, url string, body io.Reader, size int64) (*http.Response, error) {
++	q, err := http.NewRequestWithContext(ctx, method, url, body)
++	if err != nil {
++		return nil, err
++	}
++	q.Header.Set("User-Agent", "unifi-openwrt")
++	if body != nil {
++		q.ContentLength = size
++		if z, ok := body.(*zeros); ok { // when the server had closed the connection
++			q.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(&zeros{size, z.n}), nil }
++		}
++		q.Header.Set("Content-Type", "application/octet-stream")
++	}
++	a, err := c.Do(q)
++	if err != nil {
++		return nil, err
++	}
++	if a.StatusCode != http.StatusOK {
++		a.Body.Close()
++		return nil, refused(a.StatusCode)
++	}
++	return a, nil
++}
++
++// ping: the shortest time between a question and its answer, on a connection that is there already.
++func (t *speed) ping(ctx context.Context, c *http.Client, host string) (float64, error) {
++	best := time.Hour
++	for i := 0; i < 6; i++ {
++		var sent, first time.Time
++		x := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { sent = time.Now() },
++			GotFirstResponseByte: func() { first = time.Now() }})
++		a, err := ask(x, c, "GET", host+"/__down?bytes=0", nil, 0)
++		if err != nil {
++			return 0, err
++		}
++		io.Copy(io.Discard, a.Body)
++		a.Body.Close()
++		if d := first.Sub(sent); i > 0 && d > 0 && d < best {
++			best = d
++		}
++	}
++	return float64(best.Microseconds()) / 1000, nil
++}
++
++func get(ctx context.Context, c *http.Client, host string, n *atomic.Int64) error {
++	size := speedDown
++	buf := make([]byte, 64<<10)
++	for {
++		a, err := ask(ctx, c, "GET", host+"/__down?bytes="+strconv.Itoa(size), nil, 0)
++		var no refused
++		if errors.As(err, &no) && no == http.StatusForbidden && size > 1000000 { // too much for one
++			size /= 5
++			continue
++		}
++		if err != nil {
++			return err
++		}
++		for err == nil {
++			var k int
++			k, err = a.Body.Read(buf)
++			n.Add(int64(k))
++		}
++		a.Body.Close()
++		if err != io.EOF {
++			return err
++		}
++	}
++}
++
++type zeros struct {
++	left int64
++	n    *atomic.Int64
++}
++
++func (z *zeros) Read(b []byte) (int, error) {
++	if z.left == 0 {
++		return 0, io.EOF
++	}
++	k := min(int64(len(b)), z.left)
++	clear(b[:k])
++	z.left -= k
++	z.n.Add(k)
++	return int(k), nil
++}
++
++func put(ctx context.Context, c *http.Client, host string, n *atomic.Int64) error {
++	for {
++		a, err := ask(ctx, c, "POST", host+"/__up", &zeros{speedUp, n}, speedUp)
++		if err != nil {
++			return err
++		}
++		io.Copy(io.Discard, a.Body)
++		a.Body.Close()
++	}
++}
++
++// measure lets some lines work at the same time, and counts what they move once they have come up to speed.
++func (t *speed) measure(ctx context.Context, warm, count time.Duration, from int, cpu func() (int64, int64), work func(context.Context, *atomic.Int64) error) (float64, error) {
++	in, cancel := context.WithCancelCause(ctx)
++	var n atomic.Int64
++	var wg sync.WaitGroup
++	defer wg.Wait()
++	defer cancel(errFull)
++	failed := make(chan error, speedLines)
++	for i := 0; i < speedLines; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			if err := work(in, &n); err != nil && in.Err() == nil {
++				failed <- err
++			}
++		}()
++	}
++	mbps := func(b int64, d time.Duration) float64 { return float64(b) * 8 / 1e6 / d.Seconds() }
++	t.set(func(r *speedResult) { r.Percent = from })
++	began := time.Now()
++	var at0 time.Time
++	var n0, last int64
++	then := began
++	b0, a0 := cpu()
++	tick := time.NewTicker(max(count/20, 10*time.Millisecond))
++	defer tick.Stop()
++	lost := 0
++	var why error
++	for {
++		select {
++		case <-ctx.Done():
++			return 0, ctx.Err()
++		case why = <-failed:
++			// the others go on without the one that is lost, but not when the server refuses more: that gives a figure that is too low
++			var no refused
++			if lost++; lost == speedLines || errors.As(why, &no) {
++				if at0.IsZero() || then.Sub(at0) < count/4 {
++					return 0, why
++				}
++				return mbps(last-n0, then.Sub(at0)), nil
++			}
++		case <-tick.C:
++			now, all := time.Now(), n.Load()
++			b, a := cpu()
++			rate := mbps(all-last, now.Sub(then))
++			if at0.IsZero() && now.Sub(began) >= warm {
++				at0, n0 = now, all
++			}
++			t.set(func(r *speedResult) {
++				r.Now, r.Used = rate, r.Used+all-last
++				r.Percent = from + min(50, int(50*now.Sub(began)/(warm+count)))
++				if a > a0 {
++					r.CPU = max(r.CPU, int(100*(b-b0)/(a-a0)))
++				}
++			})
++			last, then, b0, a0 = all, now, b, a
++			if !at0.IsZero() && (now.Sub(at0) >= count || all >= speedMost && now.Sub(at0) > count/4) {
++				if all == n0 {
++					return 0, os.ErrDeadlineExceeded
++				}
++				return mbps(all-n0, now.Sub(at0)), nil
++			}
++		}
++	}
++}
+diff --git a/internal/webui/speed_test.go b/internal/webui/speed_test.go
+new file mode 100644
+index 0000000..0322e1e
+--- /dev/null
++++ b/internal/webui/speed_test.go
+@@ -0,0 +1,83 @@
++package webui
++
++import (
++	"context"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++)
++
++// a test server that gives and takes at a known pace over each connection
++func paced(t *testing.T, mbps float64, status *int) *httptest.Server {
++	const chunk = 25000
++	pause := time.Duration(float64(chunk) * 8 / mbps * float64(speedLines) * float64(time.Microsecond))
++	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if *status != 200 {
++			w.WriteHeader(*status)
++			return
++		}
++		next := time.Now()
++		wait := func() { next = next.Add(pause); time.Sleep(time.Until(next)) }
++		if r.URL.Path == "/__up" {
++			for b := make([]byte, chunk); ; wait() {
++				if _, err := io.ReadFull(r.Body, b); err != nil {
++					return
++				}
++			}
++		}
++		n, _ := strconv.Atoi(r.URL.Query().Get("bytes"))
++		if n > 5000000 {
++			w.WriteHeader(403)
++			return
++		}
++		w.Header().Set("Content-Length", strconv.Itoa(n))
++		for b := make([]byte, chunk); n > 0; n -= chunk {
++			if _, err := w.Write(b[:min(n, chunk)]); err != nil {
++				return
++			}
++			w.(http.Flusher).Flush()
++			wait()
++		}
++	}))
++	t.Cleanup(h.Close)
++	return h
++}
++
++func TestSpeed(t *testing.T) {
++	status := 200
++	x := &speed{host: paced(t, 80, &status).URL, warm: 500 * time.Millisecond, count: 1500 * time.Millisecond}
++	var busy int64
++	x.run(context.Background(), func() (int64, int64) { busy++; return busy * 30, busy * 100 })
++	r := x.state()
++	if r.Error != "" || r.Doing != "" || r.Down < 64 || r.Down > 96 || r.Up < 56 || r.Up > 110 || r.Ping <= 0 || r.CPU != 30 || r.Percent != 100 || r.Used == 0 || r.Time == 0 {
++		t.Fatalf("%+v", r)
++	}
++	status = 429
++	x.r = speedResult{}
++	x.run(context.Background(), func() (int64, int64) { return 0, 0 })
++	if r = x.state(); !strings.Contains(r.Error, "pause") || r.Doing != "" {
++		t.Fatalf("%+v", r)
++	}
++	status = 200
++	ctx, cancel := context.WithCancel(context.Background())
++	time.AfterFunc(300*time.Millisecond, cancel)
++	x.run(ctx, func() (int64, int64) { return 0, 0 })
++	if r = x.state(); r.Error != "Stopped." {
++		t.Fatalf("%+v", r)
++	}
++	x.host = "http://127.0.0.1:1"
++	x.run(context.Background(), func() (int64, int64) { return 0, 0 })
++	if r = x.state(); !strings.Contains(r.Error, "does not answer") {
++		t.Fatalf("%+v", r)
++	}
++}
++
++func TestBusyTime(t *testing.T) {
++	if b, a := busyTime("cpu  10 0 20 60 5 0 5 0 0 0\ncpu0 1 1 1 1"); b != 35 || a != 100 {
++		t.Fatal(b, a)
++	}
++}
 diff --git a/internal/webui/update.go b/internal/webui/update.go
 new file mode 100644
 index 0000000..edce1b6
@@ -7627,10 +8106,10 @@ index 0000000..edce1b6
 +}
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
 new file mode 100644
-index 0000000..4095fd5
+index 0000000..1532f41
 --- /dev/null
 +++ b/internal/webui/webui.go
-@@ -0,0 +1,1019 @@
+@@ -0,0 +1,1023 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package webui is the access point's own page: what it is doing, which
@@ -7707,6 +8186,8 @@ index 0000000..4095fd5
 +	until atomic.Int64 // and an update is going on, until then at most
 +	sleep func(time.Duration)
 +
++	speed speed
++
 +	mu       sync.Mutex
 +	sessions map[string]*session
 +	wrong    map[string]*wrong
@@ -7780,6 +8261,8 @@ index 0000000..4095fd5
 +	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
 +	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
 +	mux.HandleFunc("POST /api/original", s.with(false, s.original))
++	mux.HandleFunc("GET /api/speed", s.with(false, s.speedState))
++	mux.HandleFunc("POST /api/speed", s.with(false, s.speedDo))
 +	mux.HandleFunc("POST /api/reboot", s.with(false, s.reboot))
 +	mux.HandleFunc("POST /api/reset", s.with(false, s.reset))
 +	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

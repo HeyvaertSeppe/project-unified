@@ -106,6 +106,7 @@ port 80 (not with an [IOS before 15.2](#a-2960-without-x)). Cisco's page is no l
   the switch made itself.
 - **Overview**: the front of [your own model](../MODELS.md#the-fronts) with all its ports, adopted or not, PoE, temperature, clients.
 - **Ports**: power cycle, PoE off or on, port off or on. Once UniFi configures the switch, you do that in UniFi. The uplink cannot be turned off.
+- **Speed test**: your computer through the switch, and the switch itself ([what that means](../README.md#speed-test)). On the command line: `unifi speed`.
 - **UniFi**: the controller, what UniFi would change, and letting UniFi configure the switch.
 - **Settings**: save the configuration, backup, restart, [updates](#updates). **Log**: the messages of the agent and the switch.
 

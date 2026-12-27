@@ -40,6 +40,8 @@ controller moves, the agent finds it again. Is it in another network, then give 
 Can the new page not use port 443 on your release, then Cisco's settings are put back, and the new page is on `http://<address>:8880`. Cisco's page back later:
 `guestshell run python /flash/unifi3650/agent/ctl.py unweb`, and `ip http secure-server` in configuration mode. IOS-XE itself is not changed.
 
+It also has a **speed test**: your computer through the switch, and the switch itself ([what that means](../README.md#speed-test)).
+
 **Remove:** see the end of `ios-setup.txt` in [the same zip][catalyst-3650.zip] ([read it here](../ios-setup.txt)), which also has every step for doing it by hand.
 
 **Cabling.** Guest Shell reaches the network only through the management port, Gi0/0. Run a cable from it to your network;

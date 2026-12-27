@@ -147,6 +147,7 @@ when nothing on the internet answers any more. UniFi can also send it to you: ch
 | Networks | networks, addresses, DHCP, and the devices in them |
 | Ad blocking | lists, your own rules, and in which networks: [below](#ad-blocking) |
 | Test it, Take over | parts B and C of this guide |
+| Speed test | download, upload and delay of the router itself, live ([more](../README.md#speed-test)) |
 | Firmware | [new versions](#updates), [installing a file by hand](#update-by-hand), [back to Linksys](#back-to-linksyss-firmware) |
 | Settings | the controller (found by itself, or an address of your choice), start settings, updates, password, restart, back to the first settings |
 | Log | what it is doing |

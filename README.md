@@ -27,6 +27,21 @@ page of its own, and gets new versions from here.
 - **On the router**, OpenWrt takes the place of Linksys's firmware. You can [test it behind your present gateway](mr8300/README.md#b-test-it-first), and it can
   [take over the settings of a USG](mr8300/README.md#c-take-over-from-your-gateway) before you move the cables.
 
+## Speed test
+
+Every device has a page **Speed test**, with the download, the upload and the delay, live.
+
+| Device | What it measures |
+| --- | --- |
+| EAP245, EAP225 | the access point itself to the internet, over its cable or its mesh. So it also shows how good the mesh is |
+| Linksys MR8300 | the router itself to the internet: your line |
+| Catalyst 3650, 2960 | your computer, through the switch, to the internet; and apart from that the switch itself. That second figure is low, because only its small processor does the work; the ports are much faster |
+
+- A test takes about 20 seconds (on a 2960 up to a minute for the switch itself), and fills your internet line meanwhile. On a line of 100 Mbps it uses some 250 MB. It only runs when you press the button.
+- The other side is a server of [Cloudflare's speed test](https://speed.cloudflare.com), which sees your internet address, as every website does. Not the program of Ookla (Speedtest): its licence does not allow it on routers and other network devices.
+- After many tests in a row Cloudflare wants a pause of some minutes; the page says so then.
+- On a very fast line the processor of the device can be the limit. The page of the access points and the router says so.
+
 ## What was tested
 
 **Real** = on the device itself, in a home network, by the maker of this project. **Simulated** = a pretend device, or its software in a virtual machine, with a real UniFi Network 10.6. **-** = not tested, or not
@@ -46,6 +61,7 @@ there. New versions are first tried in the simulation, and not every one on a re
 | Wireless bridge: all VLANs to a switch, powerline as a reserve ([how](eap245/README.md#wireless-bridge-for-a-switch)) | - | - | - | simulated | without the reserve; not tried | - |
 | Message in UniFi when the internet is gone | - | - | - | - | - | simulated |
 | Recognised by the WiFiman app | no ([why](#good-to-know)) | no | no | simulated | simulated | simulated |
+| [Speed test](#speed-test) on its web page | simulated | simulated | simulated | simulated | simulated | simulated |
 | Update from its own page or by hand | **real**, by hand | simulated | simulated | simulated | simulated | **real** |
 | Update with UniFi's button | simulated | simulated | simulated | simulated | simulated | simulated |
 | Works on while the UniFi server is off | simulated | simulated | simulated | simulated | simulated | simulated |

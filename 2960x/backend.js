@@ -197,6 +197,11 @@ const backend = (() => {
       }
       return { plan: plan.filter(p => p.lines.length), notes, plan_text: text[0] };
     },
+    async speed(report) {
+      report({ doing: "wait" });
+      const t = await request("speed"), n = w => +(new RegExp("^" + w + " +([\\d.]+)", "m").exec(t) || [])[1] || 0;
+      report({ doing: "", percent: 100, down: n("download"), up: n("upload"), ping: n("delay"), used: n("used") * 1e6, time: Date.now() / 1000, error: "" });
+    },
     async act(what, d) {
       if (what === "save") { await run("write memory"); return "Saved"; }
       if (what === "port") return request("port", d.name, d.do);

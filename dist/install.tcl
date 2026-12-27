@@ -74,6 +74,16 @@ dt{color:var(--soft)}
 dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 #pfacts{max-width:460px}
 #phint{margin-top:12px}
+.meters{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0 6px}
+.meters span{display:block;color:var(--soft);font-size:13px;font-weight:600}
+.meters b{font-size:34px;line-height:1.2;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.meters i{font-style:normal;color:var(--soft);margin-left:5px}
+.meters .on b{color:var(--blue)}
+@media (max-width:520px){.meters b{font-size:25px}.meters i{display:block;margin:0}}
+.trace{display:block;width:100%;height:110px;border-bottom:1px solid var(--line)}
+.trace polyline{fill:none;stroke:var(--blue);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.trace .tup{stroke:var(--ok)}
+.says{margin-top:10px}.says:empty{display:none}
 .bar{height:6px;border-radius:3px;background:var(--field);overflow:hidden;margin-top:14px}
 .bar i{display:block;height:100%;width:0;background:var(--blue)}
 .face{overflow-x:auto;padding:3px;margin:0 -3px}
@@ -164,6 +174,7 @@ a{color:var(--blue)}
 <nav aria-label="Pages">
 <button data-p="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="6" width="15" height="8" rx="2"/><path d="M6 9v2M9 9v2M12 9v2"/></svg>Overview</button>
 <button data-p="portpage"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 4h12v9h-3v3H7v-3H4z"/></svg>Ports</button>
+<button data-p="speed"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4.2 15.5a7.5 7.5 0 1 1 11.6 0"/><path d="M10 11l3.2-3.8"/></svg>Speed test</button>
 <button data-p="unifi"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="14.5" r="1.6"/><path d="M6.4 11a5.2 5.2 0 0 1 7.2 0M3.6 8a9.2 9.2 0 0 1 12.8 0"/></svg>UniFi</button>
 <button data-p="settings"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 6h7M14.5 6H17M3 14h2.5M10 14h7"/><circle cx="12.2" cy="6" r="2.2"/><circle cx="7.8" cy="14" r="2.2"/></svg>Settings</button>
 <button data-p="logpage"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 5h12M4 10h12M4 15h7"/></svg>Log</button>
@@ -188,6 +199,13 @@ a{color:var(--blue)}
 <div class="card"><div class="face"></div></div>
 <div class="card" id="port" hidden><h2 id="pname"></h2><dl id="pfacts"></dl><p class="soft" id="phint"></p><div class="row" id="pdo"></div></div>
 <div class="card scroll"><table><thead><tr><th>Port<th>Name<th>Link<th>VLAN<th>Power<th class="n">Clients</tr></thead><tbody id="plist"></tbody></table></div>
+</section>
+
+<section id="speed" hidden>
+<h1>Speed test</h1>
+<div class="card" id="here"><h2>From your computer, through this switch, to the internet</h2><p class="soft">What a device on your network gets. On Wi-Fi this measures the Wi-Fi as well. It takes about 20 seconds and fills your internet line meanwhile.</p></div>
+<div class="card" id="self"><h2>From the switch itself to the internet</h2><p class="soft">Its small processor has to do this alone, so it stays far below what the ports can do: those go past the processor. Use it to see whether the switch has internet, not how fast your line is.</p></div>
+<p class="soft">The other side is a server of <a href="https://speed.cloudflare.com" target="_blank" rel="noreferrer noopener">Cloudflare</a>, close to you. It sees your internet address, as every website does. On a line of 100 Mbps one test uses some 250 MB.</p>
 </section>
 
 <section id="unifi" hidden>
@@ -458,6 +476,11 @@ else if (m && !/^No plan/.test(l)) plan.push(at = { where: m[1] === "switch" ? "
 else if (l.trim()) { at = null; text.push(l.trim()); }
 }
 return { plan: plan.filter(p => p.lines.length), notes, plan_text: text[0] };
+},
+async speed(report) {
+report({ doing: "wait" });
+const t = await request("speed"), n = w => +(new RegExp("^" + w + " +([\\d.]+)", "m").exec(t) || [])[1] || 0;
+report({ doing: "", percent: 100, down: n("download"), up: n("upload"), ping: n("delay"), used: n("used") * 1e6, time: Date.now() / 1000, error: "" });
 },
 async act(what, d) {
 if (what === "save") { await run("write memory"); return "Saved"; }
@@ -853,6 +876,72 @@ await backend.password($("#p0").value, $("#p1").value); for (const i of ["#p0", 
 toast("Changed. Sign in again."); refresh();
 });
 $("#out").onclick = async () => { await backend.logout(); page = "overview"; refresh(); };
+async function fromHere(report, signal) {
+const r = { doing: "ping", percent: 0, now: 0, ping: 0, down: 0, up: 0, used: 0, time: 0, error: "" }, wait = ms => new Promise(f => setTimeout(f, ms));
+const ask = async (path, stop, body) => {
+const a = await fetch("https://speed.cloudflare.com/" + path, { method: body ? "POST" : "GET", body, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: stop });
+if (!a.ok) { const e = Error(a.status === 429 ? "The test server wants a pause after many tests. Try again in some minutes." : "The test server refused it (answer " + a.status + "). Try again later."); e.status = a.status; throw e; }
+return a;
+};
+async function measure(what, from, work) {
+const over = new AbortController(), end = () => over.abort(), began = performance.now(); let n = 0, last = 0, then = began, since = 0, first = 0, lost = 0, why = null;
+signal.addEventListener("abort", end); r.doing = what; r.percent = from; r.now = 0;
+for (let i = 0; i < 4; i++) work(over.signal, k => n += k).catch(e => { if (!over.signal.aborted) { lost++; why = e; } });
+try {
+for (;;) {
+await wait(400);
+const now = performance.now(), then0 = then, last0 = last; if (signal.aborted) throw Error("Stopped.");
+r.now = (n - last) * 8 / 1e3 / (now - then); r.used += n - last; last = n; then = now; r.percent = from + Math.min(50, (now - began) / 200); report(r);
+if (lost) { if (!since || then0 - since < 2000) throw why; return (last0 - first) * 8 / 1e3 / (then0 - since); }
+if (!since) { if (now - began >= 2000) { since = now; first = n; } }
+else if (now - since >= 8000 || n >= 6e8 && now - since > 2000) { if (n === first) throw Error("Nothing comes through from the test server."); return (n - first) * 8 / 1e3 / (now - since); }
+}
+} finally { signal.removeEventListener("abort", end); end(); }
+}
+try {
+report(r);
+for (let i = 0; i < 6; i++) { const t = performance.now(); await (await ask("__down?bytes=0", signal)).arrayBuffer(); const ms = performance.now() - t; if (i && (!r.ping || ms < r.ping)) r.ping = ms; }
+r.down = await measure("down", 0, async (stop, add) => {
+for (let size = 25e6; ;) {
+let a; try { a = await ask("__down?bytes=" + size, stop); } catch (e) { if (e.status !== 403 || size <= 1e6) throw e; size /= 5; continue; }
+for (const rd = a.body.getReader(); ;) { const { done, value } = await rd.read(); if (done) break; add(value.length); }
+}
+});
+r.up = await measure("up", 50, async (stop, add) => {
+for (let size = 1e5; ;) { const t = performance.now(); await (await ask("__up", stop, new Blob([new Uint8Array(size)]))).arrayBuffer(); add(size); if (performance.now() - t < 400 && size < 1e7) size *= 2; }
+});
+r.percent = 100;
+} catch (e) { r.error = signal.aborted ? "Stopped." : e.name === "TypeError" ? r.ping ? "The test server stopped answering. After many tests it wants a pause: try again in some minutes." : "This browser cannot reach the test server. Does your computer have internet, or does an ad blocker stop it?" : e.message; }
+r.doing = ""; r.time = Date.now() / 1000; report(r);
+}
+function meter(id, run) {
+const card = $(id), body = el("div"), go = el("button", "Start"), row = el("div", null, "row"), q = s => body.querySelector(s); let line = {}, stop = null;
+body.innerHTML = '<div class="meters"><div class="down"><span>Download</span><b>\u2013</b><i>Mbps</i></div><div class="up"><span>Upload</span><b>\u2013</b><i>Mbps</i></div><div class="ping"><span>Delay</span><b>\u2013</b><i>ms</i></div></div><svg class="trace" viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden="true" hidden><polyline class="tdown"/><polyline class="tup"/></svg><div class="bar" hidden><i></i></div><p class="soft says" role="status"></p><p class="note bad" role="alert" hidden></p>';
+row.append(go); card.append(body, row);
+const mbit = x => x >= 100 ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
+function draw(r) {
+const on = r.doing, bad = r.error && r.error !== "Stopped.";
+if (on === "ping" || on === "wait") line = { down: [], up: [] };
+if (line[on]) line[on].push([r.percent, r.now]);
+const most = Math.max(1, ...line.down.concat(line.up).map(p => p[1])) * 1.08;
+for (const k of ["down", "up"]) {
+q(".t" + k).setAttribute("points", line[k].map(([x, y]) => (x * 6).toFixed(1) + "," + (108 - y / most * 104).toFixed(1)).join(" "));
+q("." + k + " b").textContent = r[k] ? mbit(r[k]) : on === k ? mbit(r.now) : "\u2013"; q("." + k).classList.toggle("on", on === k);
+}
+q(".ping b").textContent = r.ping ? r.ping.toFixed(r.ping < 10 ? 1 : 0) : "\u2013";
+q(".trace").toggleAttribute("hidden", line.down.length < 2); q(".bar").hidden = !on || on === "wait"; q(".bar i").style.width = r.percent + "%";
+q(".says").textContent = { ping: "Asking the server", down: "Downloading", up: "Uploading", wait: "The switch is testing. The result comes in half a minute to a minute." }[on] || (r.time && !r.error ? "Tested at " + new Date(r.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + ". It used " + Math.round(r.used / 1e6) + " MB." : "");
+q(".note").hidden = !bad; q(".note").textContent = bad ? r.error : "";
+go.disabled = on === "wait"; go.textContent = on && on !== "wait" ? "Stop" : on ? "Testing" : "Test again";
+}
+go.onclick = async () => {
+if (stop) return stop.abort();
+stop = new AbortController(); all("#speed button").forEach(b => { if (b !== go) b.disabled = true; });      // one at a time, or they share the line
+try { await run(draw, stop.signal); } catch (e) { draw({ doing: "", error: e.message }); }
+stop = null; all("#speed button").forEach(b => b.disabled = false);
+};
+}
+meter("#here", fromHere); meter("#self", (r, s) => backend.speed(r, s));
 $("#out").hidden = $("#pform").hidden = !backend.login; $("#ownpass").hidden = !!backend.login;
 $("#guard").hidden = $("#oform").hidden = $("#savel").hidden = !backend.more; $("#calml").hidden = backend.more;
 refresh();

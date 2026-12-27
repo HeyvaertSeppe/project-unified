@@ -65,6 +65,7 @@ Authentication* in the settings of UniFi), next to your own.
 | | |
 | --- | --- |
 | Overview | adopted or not, address, Wi-Fi networks, channels, clients, cable |
+| Speed test | download, upload and delay of the access point itself, live ([more](../README.md#speed-test)) |
 | Firmware | [new versions](#updates), [installing a file by hand](#update-by-hand), and the button [back to TP-Link's firmware](#back-to-tp-links-firmware) |
 | Settings | the controller (found by itself, or an address of your choice), [updates](#updates) on, automatic or off, password, restart, back to the first settings |
 | Log | what it is doing |

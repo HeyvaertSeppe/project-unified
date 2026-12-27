@@ -56,6 +56,16 @@ const backend = (() => {
       else await call("/api/" + what, {});
       return { save: "Saved", backup: "The backup is made. The log says its name", reload: "The switch restarts" }[what];
     },
+    // the switch measures, this only looks on
+    async speed(report, signal) {
+      await call("/api/speed", { do: "start" });
+      signal.addEventListener("abort", () => call("/api/speed", { do: "stop" }).catch(() => {}));
+      for (let lost = 0; ;) {
+        await new Promise(r => setTimeout(r, 450));
+        let r; try { r = await call("/api/speed"); lost = 0; } catch (e) { if (e.status || ++lost > 20) throw e; continue; }     // a full line can cost an answer
+        report(r); if (!r.doing) return;
+      }
+    },
     login: pw => call("/api/login", { password: pw }), logout: () => call("/api/logout", {}).catch(() => {}),
     password: (old, now) => call("/api/password", { old, new: now })
   };
