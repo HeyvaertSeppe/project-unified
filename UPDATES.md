@@ -14,7 +14,7 @@ This repository is all there is: no server, no GitHub Actions, no Releases page.
 | | Where to choose | What happens at an update |
 | --- | --- | --- |
 | Access points | page, *Settings* | it restarts; Wi-Fi is gone for about four minutes. Password, adoption and settings stay |
-| Linksys MR8300 | page, *Settings* | it restarts; internet and Wi-Fi are gone for about four minutes. Password, adoption and settings stay |
+| Linksys MR8300 | page, *Settings* | from 1.0.5 on, only this project's programs are replaced: internet and Wi-Fi stay on ([more](#the-mr8300-without-a-restart)). When OpenWrt itself changes it restarts, about four minutes. Password, adoption and settings stay |
 | Catalyst 3650 | page, *Settings*, or `ctl.py update` | the agent starts again. The network goes on |
 | Catalyst 2960 | page, *Settings*, or `unifi update` | the same, within about five minutes |
 
@@ -49,6 +49,17 @@ There are three choices, for each device:
 - **What it trusts**: the certificate of GitHub, and with that everybody who can write in the repository. The hashes only protect against damaged files. The 2960 leaves the
   check of the certificate to IOS; whether old versions of IOS also compare the *name* in it is not known, so on a network that you do not trust, choose *No updates*.
 
+## The MR8300 without a restart
+
+Most new versions only change the programs of this project: the agent, the access point part and the web page. For those there is a second, small file, `mr8300-live.tgz`, beside the whole image.
+Its line in `dist/versions.txt` is called `mr8300-live-` and eight characters. Those are a hash of everything *else* in the image, and the router has the same ones in `/etc/ap-base`.
+Only when they are equal it takes the small file; otherwise the whole image, with a restart.
+
+- The script in it, [`live.sh`](mr8300/live/live.sh), writes the new files beside the old ones, puts them in place in one go, and starts those programs again. Routing, firewall, Wi-Fi, DHCP, DNS and VPN go on.
+- Then it looks for some seconds whether they run and answer. If not, the former files come back, the page says so, and the night does not try that version again.
+- The files are in the part of the flash that also has your settings. *Back to the first settings* therefore also goes back to the version of the last whole image, and the router then offers the newer one again.
+- Measured on a virtual router, with a new version from UniFi's button: at most one of some 900 packets, twenty a second, was lost, and an open connection, DNS and a phone on the Wi-Fi went on. It was not yet measured on a real MR8300.
+
 ## From a copy of your own
 
 Fork the repository, and let a device look there. The address ends with a `/`:
@@ -71,7 +82,8 @@ The script writes the number into the source, builds the files in `dist/` and wr
 some minutes, so right after a push a device may say that a file does not match the list yet.
 
 - `./release.sh ap 1.1.0 "..."` builds the four access point images: Linux, Go 1.26 or later, `make gawk rsync zstd python3`, and about ten minutes the first time.
-- `./release.sh mr8300 1.1.0 "..."` builds the image for the router and its installer: the same tools, and `xz`.
+- `./release.sh mr8300 1.1.0 "..."` builds the image for the router, its installer and the small file for an update without a restart: the same tools, and `xz`. Change anything outside the
+  `LIVE` list in `mr8300/build.sh` (also a comment in `packages.txt`), and routers take the whole image.
 - `./release.sh 3650 1.1.0 "..."` and `./release.sh 2960x 2.5.0 "..."` need Python 3 only. They share their web page and `install.tcl`, so after a change there release both.
 - `install.tcl` fetches the file that `dist/versions.txt` names, for the switch it is on; a new one works with every later release.
 - A new model: add it to `tests/models.py`, run the tests, and `python3 tests/models.py > MODELS.md`.

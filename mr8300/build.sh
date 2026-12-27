@@ -37,15 +37,24 @@ done
 A=(GOARCH=arm GOARM=7); [ "$T" = x86 ] && A=(GOARCH=amd64)
 (cd "$SRC" && env GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux "${A[@]}" go build -trimpath -ldflags '-s -w' -o "$F/usr/bin/uow" ./cmd/uow)
 echo "$(date -u +%Y.%m.%d) (OpenWrt $V)" > "$F/etc/ap-build"; cp VERSION "$F/etc/ap-version"
+# The part that can be renewed while the router works: the programs of this project. All the rest, and which packages there are, is the
+# "base": a package of the programs is only for the same one. Something else changed? Then its name changes, and routers take the whole image.
+LIVE=(usr/bin/uow usr/bin/unifi usr/sbin/gateway usr/lib/gateway etc/init.d/gateway etc/init.d/gateway-web etc/ap-build etc/ap-version)
+NOT=(); for x in "${LIVE[@]}"; do [ -e "$F/$x" ] || { echo "$x is not there"; exit 1; }; NOT+=(! -path "./$x" ! -path "./$x/*"); done
+BASE=$( (echo "$V"; cat packages.txt; cd "$F"; find . -type f "${NOT[@]}" | LC_ALL=C sort | xargs sha256sum) | sha256sum | cut -c1-8)
+echo "$BASE" > "$F/etc/ap-base"
 [ -z "${MORE:-}" ] || cp -r "$MORE/." "$F/"		# for the tests
 chmod 755 "$F/etc/init.d/"* "$F/etc/uci-defaults/"* "$F/usr/bin/"* "$F/usr/sbin/"* "$F/usr/libexec/"* "$F/usr/lib/gateway/"*.sh 2>/dev/null || true
+L=$W/live; rm -rf "$L"; mkdir -p "$L/files"; echo "$BASE" > "$L/base"; sed "s/@FIRST@/$(cat live/first)/" live/live.sh > "$L/live.sh"
+tar -C "$F" --exclude=__pycache__ -cf - "${LIVE[@]}" | tar -C "$L/files" -xf -
+tar -C "$L" --sort=name --owner=0 --group=0 -cf - live.sh base files | gzip -9n > "$W/mr8300-live.tgz"
 image "$BUILDER" "$(grep -v '^#' packages.txt | tr '\n' ' ') ${EXTRA:-}" "$F" "$W/out" image
 [ "$T" = ipq40xx ] || { ls -l "$W/out"; exit 0; }
 for k in wpad-mbedtls dnsmasq-full python3-light uboot-envtools ath10k-firmware-qca4019-ct ath10k-firmware-qca9888-ct rpcd-mod-iwinfo ppp-mod-pppoe; do
 	grep -q "^$k - " "$W/out"/*.manifest || { echo "$k is not in the image"; exit 1; }
 done
 ! grep -qE "^(firewall4|odhcpd-ipv6only|dnsmasq|wpad-basic-mbedtls) - " "$W/out"/*.manifest || { echo "a package is in the image that has to be out of it"; exit 1; }
-cp "$W/out"/*-sysupgrade.bin "$O/mr8300-update.bin"
+cp "$W/out"/*-sysupgrade.bin "$O/mr8300-update.bin"; cp "$W/mr8300-live.tgz" "$O/"
 
 # The installer: OpenWrt $V0, whose kernel fits in the 3 MB that Linksys's boot loader reads, with the real system in it
 BUILDER0=${BUILDER0:-$(fetch $V0 "$T/$ST" xz)}
@@ -75,4 +84,4 @@ python3 - "$W/out"/*.bom.cdx.json "$W/out"/*.manifest "$F/etc/ap-version" "$W/ou
 	    name, version = l.split(" - ")
 	    print("%-30s %-42s %s" % (name, version.strip(), what(name)))
 END
-(cd "$O" && sha256sum *.bin > sha256sums.txt && ls -l)
+(cd "$O" && sha256sum *.bin *.tgz > sha256sums.txt && ls -l)

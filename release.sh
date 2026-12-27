@@ -14,12 +14,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 list() { python3 - "$@" <<'END'
-import hashlib, os, re, subprocess, sys, time
+import hashlib, os, re, subprocess, sys, tarfile, time
 FILES = [("eap245-v3", "dist/eap245/eap245v3-update.bin", "eap245/VERSION", r"(\S+)"), ("eap245-v1", "dist/eap245/eap245v1-update.bin", "eap245/VERSION", r"(\S+)"),
          ("eap225-v4", "dist/eap225/eap225v4-update.bin", "eap245/VERSION", r"(\S+)"), ("eap225-v3", "dist/eap225/eap225v3-update.bin", "eap245/VERSION", r"(\S+)"),
          ("mr8300", "dist/mr8300/mr8300-update.bin", "mr8300/VERSION", r"(\S+)"),
          ("catalyst-3650", "dist/unifi3650.tar", "agent/agent.py", r'(?m)^VERSION = "(\S+)"'),
          ("catalyst-2960x", "dist/2960x/unifi2960x.tcl", "2960x/agent.tcl", r"(?m)^set VERSION (\S+)"), ("catalyst-2960x-page", "dist/2960x/home.html", "2960x/agent.tcl", r"(?m)^set VERSION (\S+)")]
+LIVE = "dist/mr8300/mr8300-live.tgz"       # the part that needs no restart; its name says for which image it is
+if os.path.exists(LIVE):
+    with tarfile.open(LIVE) as t:
+        FILES.insert(5, ("mr8300-live-" + t.extractfile("base").read().decode().strip(), LIVE, "mr8300/VERSION", r"(\S+)"))
 KIND, LIST = {"ap": "eap", "mr8300": "mr8300", "3650": "catalyst-3650", "2960x": "catalyst-2960x"}, "dist/versions.txt"
 HEAD = ("# The newest version for every device. The devices read this file themselves; ./release.sh writes it.\n"
         "# device version date size sha256 md5 file | what is new\n")

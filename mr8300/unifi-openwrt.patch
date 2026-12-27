@@ -916,10 +916,22 @@ index da7ad95..7819d1e 100644
  	seen := map[string]bool{}
  	for k := range cfg {
 diff --git a/internal/update/update.go b/internal/update/update.go
-index 10e8177..c8e1e2d 100644
+index 10e8177..a90042f 100644
 --- a/internal/update/update.go
 +++ b/internal/update/update.go
-@@ -86,7 +86,7 @@ var (
+@@ -65,6 +65,11 @@ type Release struct {
+ 	SHA256  string `json:"sha256"`
+ 	File    string `json:"file"`
+ 	News    string `json:"news"`
++
++	// Live is the same version as a small package with only the programs of
++	// this project, for a device whose OpenWrt is still the one it was made
++	// for: it needs no restart. nil: there is none.
++	Live *Release `json:"live,omitempty"`
+ }
+ 
+ // State is what is known about updates. The agent and the page are two
+@@ -86,7 +91,7 @@ var (
  	number  = regexp.MustCompile(`^[0-9]{1,5}(\.[0-9]{1,5}){1,3}$`)
  	sum     = regexp.MustCompile(`^[0-9a-f]{64}$`)
  	place   = regexp.MustCompile(`^dist/[A-Za-z0-9_./-]+$`)
@@ -928,6 +940,94 @@ index 10e8177..c8e1e2d 100644
  )
  
  // Newer tells whether version a is newer than b.
+@@ -198,8 +203,9 @@ func short(err error) error {
+ 	return err
+ }
+ 
+-// Newest reads the list and gives the release of a device.
+-func (s *Source) Newest(ctx context.Context, device string) (*Release, error) {
++// Newest reads the list and gives the release of a device. base names the
++// OpenWrt that is on it ("" = not known), for the package without a restart.
++func (s *Source) Newest(ctx context.Context, device, base string) (*Release, error) {
+ 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+ 	defer cancel()
+ 	a, err := s.get(ctx, s.Base+"dist/versions.txt")
+@@ -211,7 +217,14 @@ func (s *Source) Newest(ctx context.Context, device string) (*Release, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return Parse(b, device)
++	r, err := Parse(b, device)
++	if err != nil || base == "" {
++		return r, err
++	}
++	if l, err := Parse(b, device+"-live-"+base); err == nil && l.Version == r.Version {
++		r.Live = l
++	}
++	return r, nil
+ }
+ 
+ // Fetch writes the file of a release to path, or an error and nothing. so far
+diff --git a/internal/update/update_test.go b/internal/update/update_test.go
+index 37fc391..a9d3472 100644
+--- a/internal/update/update_test.go
++++ b/internal/update/update_test.go
+@@ -51,7 +51,7 @@ func TestOnlyHTTPS(t *testing.T) {
+ 	asked := false
+ 	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+ 	defer plain.Close()
+-	if _, err := NewSource(plain.URL).Newest(context.Background(), "x"); err == nil || asked {
++	if _, err := NewSource(plain.URL).Newest(context.Background(), "x", ""); err == nil || asked {
+ 		t.Error("read without TLS")
+ 	}
+ 	// an unknown certificate
+@@ -61,14 +61,14 @@ func TestOnlyHTTPS(t *testing.T) {
+ 	}))
+ 	defer safe.Close()
+ 	s := NewSource(safe.URL)
+-	if _, err := s.Newest(context.Background(), "x"); err == nil || asked || !strings.Contains(err.Error(), "certificate") {
++	if _, err := s.Newest(context.Background(), "x", ""); err == nil || asked || !strings.Contains(err.Error(), "certificate") {
+ 		t.Error(err)
+ 	}
+ 	// a known one that sends to a place without TLS
+ 	c := safe.Client()
+ 	c.CheckRedirect = s.Client.CheckRedirect
+ 	s.Client = c
+-	if _, err := s.Newest(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "not safe") {
++	if _, err := s.Newest(context.Background(), "x", ""); err == nil || !strings.Contains(err.Error(), "not safe") {
+ 		t.Error(err)
+ 	}
+ }
+@@ -96,13 +96,28 @@ func TestFormerName(t *testing.T) {
+ 			}
+ 			return 404, ""
+ 		})}
+-		_, err := s.Newest(context.Background(), "eap245-v3")
++		_, err := s.Newest(context.Background(), "eap245-v3", "")
+ 		if asked != c.asked || (err == nil) != c.ok || !c.ok && !errors.Is(err, ErrNotYet) {
+ 			t.Errorf("%+v: %d asked, %v", c, asked, err)
+ 		}
+ 	}
+ }
+ 
++// The package without a restart: only for the OpenWrt that it was made for, and only of the same version.
++func TestLive(t *testing.T) {
++	const zeros = "0000000000000000000000000000000000000000000000000000000000000000"
++	list := "mr8300 1.0.5 2026-12-27 20 " + zeros + " x dist/mr8300/mr8300-update.bin | News\nmr8300-live-ab12 1.0.5 2026-12-27 5 " + zeros + " x dist/mr8300/mr8300-live.tgz | News\n" +
++		"mr8300-live-old 1.0.4 2026-12-27 5 " + zeros + " x dist/mr8300/mr8300-live.tgz | News\nend\n"
++	s := NewSource("")
++	s.Client = &http.Client{Transport: answers(func(string) (int, string) { return 200, list })}
++	for base, want := range map[string]string{"": "", "ab12": "dist/mr8300/mr8300-live.tgz", "old": "", "zz": ""} {
++		r, err := s.Newest(context.Background(), "mr8300", base)
++		if err != nil || r.File != "dist/mr8300/mr8300-update.bin" || (r.Live != nil) != (want != "") || want != "" && r.Live.File != want {
++			t.Errorf("%q: %+v, %v", base, r, err)
++		}
++	}
++}
++
+ func TestSave(t *testing.T) {
+ 	p := filepath.Join(t.TempDir(), "f")
+ 	const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 diff --git a/internal/webui/gateway.go b/internal/webui/gateway.go
 new file mode 100644
 index 0000000..fe8592c
@@ -1099,19 +1199,21 @@ index 0000000..fe8592c
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..7f4e48f
+index 0000000..30b9c9c
 --- /dev/null
 +++ b/internal/webui/gateway.html
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,347 @@
 +<!-- words:  -->
 +access point
 +router
 +Access point
 +Router
 +The Wi-Fi is gone for about 4 minutes.
-+The internet and the Wi-Fi are gone for about 4 minutes.
++The internet and the Wi-Fi stay on, except when OpenWrt itself is renewed: then they are gone for about 4 minutes.
 +Wi-Fi is gone for about 2 minutes.
 +The internet and the Wi-Fi are gone for about 2 minutes.
++'a minute, and the Wi-Fi stays on.'
++'a minute, and the internet and the Wi-Fi stay on.'
 +without Wi-Fi.'
 +without internet and Wi-Fi.'
 +TP-Link
@@ -1274,8 +1376,8 @@ index 0000000..7f4e48f
 + if(s.radios)$('#radios').replaceChildren(...s.radios.map(r=>{
 +<!-- instead of: act('#forget','Forget the controller? The router then looks for one again.',async()=>{await api('controller',{address:'',forget:true});ctouched=false;show('overview')}) -->
 +act('#forget','Forget UniFi? Remove both devices in UniFi too; then they can be adopted again.',async()=>{await api('gateway',{do:'forget'});await api('controller',{address:'',forget:true});full.at=0;ctouched=false;show('overview')})
-+<!-- instead of: const installing=tp=>tp?wait("Installing Linksys's firmware","Do not unplug it. After about 5 minutes open Linksys's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240) -->
-+const installing=tp=>tp?wait("Installing Linksys's firmware","Do not unplug it. After about 5 minutes hold the reset button for 10 seconds, so that Linksys's firmware starts fresh. Its page is then on 192.168.1.1.",300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
++<!-- instead of: const installing=(tp,live)=>live?wait('Updating','The internet and the Wi-Fi stay on. This page comes back by itself after about a minute; then sign in again.',45,false,true):tp?wait("Installing Linksys's firmware","Do not unplug it. After about 5 minutes open Linksys's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240) -->
++const installing=(tp,live)=>live?wait('Updating','The internet and the Wi-Fi stay on. This page comes back by itself after about a minute; then sign in again.',45,false,true):tp?wait("Installing Linksys's firmware","Do not unplug it. After about 5 minutes hold the reset button for 10 seconds, so that Linksys's firmware starts fresh. Its page is then on 192.168.1.1.",300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
 +<!-- before: // updates: what is going on may have been started in UniFi or by the clock -->
 +// the gateway half
 +let gw={}, gwfast=0, before=''
@@ -1560,8 +1662,138 @@ index 0000000..5b37321
 +		}
 +	}
 +}
+diff --git a/internal/webui/index.html b/internal/webui/index.html
+index 43a01c7..56319e4 100644
+--- a/internal/webui/index.html
++++ b/internal/webui/index.html
+@@ -374,7 +374,7 @@ async function updates(u){
+  $('#updates').hidden=$('#ucard').hidden=!known
+  $('#offer').hidden=!n;if(n){$('#oname').textContent='Version '+n.version+' is available';$('#onews').textContent=n.news}
+  $('#uname').textContent=n?'Version '+n.version+' is available':u.mode=='off'?'Updates are off':'Software updates'
+- $('#uabout').textContent=n?'This is version '+u.version+'. The settings and the adoption stay. It takes about 4 minutes, without Wi-Fi.':
++ $('#uabout').textContent=n?'This is version '+u.version+'. The settings and the adoption stay. It takes about '+(n.live?'a minute, and the Wi-Fi stays on.':'4 minutes, without Wi-Fi.'):
+   'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
+  $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
+  if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
+@@ -385,7 +385,7 @@ async function updates(u){
+  $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
+  $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
+  clearTimeout(fast)
+- if(d.what=='Installing')return installing(d.tplink)
++ if(d.what=='Installing')return installing(d.tplink,d.live)
+  if(d.what)fast=setTimeout(updates,1200)
+ }
+ $('#oshow').onclick=()=>show('firmware')
+@@ -402,7 +402,7 @@ $('#sgo').onclick=async()=>{
+  $('#serr').hidden=true;$('#sgo').disabled=true
+  try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
+ }
+-const installing=tp=>tp?wait("Installing TP-Link's firmware","Do not unplug it. After about 5 minutes open TP-Link's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
++const installing=(tp,live)=>live?wait('Updating','The internet and the Wi-Fi stay on. This page comes back by itself after about a minute; then sign in again.',45,false,true):tp?wait("Installing TP-Link's firmware","Do not unplug it. After about 5 minutes open TP-Link's page on the address that your router gives it"+(st&&st.ip?', probably '+st.ip:'')+', and sign in with admin / admin. If it asks for another password, hold the reset button for 10 seconds.',300,true):wait('Updating','Do not unplug it. This page comes back by itself after about 4 minutes.',240)
+ 
+ // firmware
+ const drop=$('#drop')
+@@ -442,7 +442,7 @@ $('#install').onclick=async()=>{
+  }catch(e){bad(e.message)}
+  $('#install').disabled=false
+ }
+-function wait(title,text,secs,leave){
++function wait(title,text,secs,leave,live){
+  clearInterval(timer);reset()
+  $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
+  const t0=Date.now(),bar=$('#wbar i')
+@@ -452,6 +452,9 @@ function wait(title,text,secs,leave){
+   bar.style.width=Math.min(100,100*s/secs)+'%'
+   if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
+   if(s<8)return
++  if(live){ // only the page's own program starts again, too fast to be seen: then this is signed out
++   try{const h=await(await fetch('/api/hello',{cache:'no-store'})).json(),u=h.in&&await api('update');if(!h.in)location.reload();else if(!u.doing.what){clearInterval(tick);$('#wait').hidden=true;hello();show('firmware')}}catch(e){}
++   return}
+   const ok=await Promise.race([fetch('/api/hello',{cache:'no-store'}).then(r=>r.ok,()=>false),new Promise(r=>setTimeout(r,1800,false))])
+   if(!ok)gone=true
+   else if(gone){clearInterval(tick);location.reload()}
+diff --git a/internal/webui/update.go b/internal/webui/update.go
+index edce1b6..776bc69 100644
+--- a/internal/webui/update.go
++++ b/internal/webui/update.go
+@@ -30,6 +30,9 @@ const (
+ 	stateFile = "/tmp/update.json"
+ 	doingFile = "/tmp/update-doing.json"
+ 	askFile   = "/tmp/update-now" // made by another program that wants the newest release installed
++
++	baseFile   = "/etc/ap-base"                    // which OpenWrt this is; only in images that take packages without a restart
++	failedFile = "/etc/unifi-openwrt/live-failed" // the version that did not start, written by live.sh in the package
+ )
+ 
+ // doing is what is going on, for the page.
+@@ -38,6 +41,7 @@ type doing struct {
+ 	Percent int       `json:"percent"`
+ 	Error   string    `json:"error,omitempty"` // how the last one ended
+ 	TPLink  bool      `json:"tplink,omitempty"`
++	Live    bool      `json:"live,omitempty"` // without a restart
+ 	At      time.Time `json:"at"`
+ }
+ 
+@@ -101,7 +105,7 @@ func (s *Server) Look(ctx context.Context) error {
+ 	}
+ 	st := update.Load(s.path(stateFile))
+ 	_, device, _ := strings.Cut(s.board(), ",")
+-	r, err := s.source().Newest(ctx, device)
++	r, err := s.source().Newest(ctx, device, s.read(baseFile))
+ 	st.Tried, st.Error = time.Now(), ""
+ 	switch {
+ 	case err != nil:
+@@ -143,6 +147,9 @@ func (s *Server) Update(ctx context.Context) (err error) {
+ 	if r == nil {
+ 		return errNone
+ 	}
++	if r.Live != nil {
++		return s.live(ctx, r.Live)
++	}
+ 	file := s.path("/tmp/firmware.bin")
+ 	os.Remove(file) // of an earlier try or upload: it takes memory
+ 	os.Remove(s.path("/tmp/firmware-tplink.bin"))
+@@ -174,6 +181,29 @@ func (s *Server) Update(ctx context.Context) (err error) {
+ 	return s.flash(file)
+ }
+ 
++// live installs a release as a package with only the programs of this project.
++// The network, the Wi-Fi and everything of OpenWrt go on meanwhile. The script
++// in the package replaces the files, starts the programs again (this one too),
++// and puts the former ones back when the new ones do not run.
++func (s *Server) live(ctx context.Context, r *update.Release) error {
++	file := s.path("/tmp/live.tgz")
++	os.Remove(file)
++	if !s.room(int(r.Size) * 5) { // it is unpacked in memory first
++		return errors.New(noRoom)
++	}
++	log.Printf("UPDATE: fetching version %s, which needs no restart", r.Version)
++	if err := s.source().Fetch(ctx, r, file, s.progress(r.Size, false)); err != nil {
++		return err
++	}
++	if s.Mode() == update.Off {
++		os.Remove(file)
++		return errOff
++	}
++	s.tell(doing{What: "Installing", Percent: 100, Live: true})
++	log.Printf("UPDATE: installing version %s, without a restart", r.Version)
++	return s.begin(`sleep 2; rm -rf /tmp/live; mkdir /tmp/live && tar -xzf "$1" -C /tmp/live && rm "$1" && exec sh /tmp/live/live.sh`, "live", file)
++}
++
+ // lighten makes room in the memory of a small access point (128 MB): the other
+ // one of the two programs stops, which is of no use during an update anyway.
+ // The function that it gives starts it again, for when nothing is installed.
+@@ -355,7 +385,7 @@ func (s *Server) KeepUpdated() {
+ 				next = time.Now().Add(6*time.Hour + time.Duration(rand.Int63n(int64(time.Hour))))
+ 			}
+ 		}
+-		if mode == update.Auto && s.Newer() != nil && time.Since(tried) > 20*time.Hour && s.night() {
++		if n := s.Newer(); mode == update.Auto && n != nil && s.read(failedFile) != n.Version && time.Since(tried) > 20*time.Hour && s.night() {
+ 			tried = time.Now()
+ 			if err := s.Update(context.Background()); err != nil {
+ 				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 588ce3b..63f7bf6 100644
+index 588ce3b..ac3dff4 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -50,7 +50,7 @@ const (
@@ -1671,6 +1903,66 @@ index 588ce3b..63f7bf6 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
+@@ -799,7 +830,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+ // network and this program.
+ func (s *Server) flash(args ...string) error {
+ 	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))
+-	if err := s.Start("/bin/sh", append([]string{"-c", `sleep 2; exec /sbin/sysupgrade "$@" >/tmp/sysupgrade.log 2>&1`, "sysupgrade"}, args...)...); err != nil {
++	return s.begin(`sleep 2; exec /sbin/sysupgrade "$@" >/tmp/sysupgrade.log 2>&1`, append([]string{"sysupgrade"}, args...)...)
++}
++
++// begin starts an installation: a line for the shell, its name and arguments.
++func (s *Server) begin(line string, args ...string) error {
++	os.Remove(s.path("/tmp/sysupgrade.log"))
++	if err := s.Start("/bin/sh", append([]string{"-c", line}, args...)...); err != nil {
+ 		return err
+ 	}
+ 	s.mu.Lock()
+diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
+index 1e1dcce..5c3833e 100644
+--- a/internal/webui/webui_test.go
++++ b/internal/webui/webui_test.go
+@@ -388,6 +388,40 @@ func (a *ap) ran(what string) bool {
+ 	return strings.Contains(strings.Join(a.runs, "\n"), what)
+ }
+ 
++// Without a restart: the small package and its script, no sysupgrade; and the image again when the package does not fit any more.
++func TestUpdateLive(t *testing.T) {
++	a := newAP(t)
++	g := a.online()
++	a.in()
++	small := bytes.Repeat([]byte("programs"), 50)
++	list := func(base string) {
++		g.release("1.2.0", bytes.Repeat([]byte("image "), 9000))
++		g.files["/dist/eap245/live.tgz"] = small
++		g.files["/dist/versions.txt"] = append([]byte(fmt.Sprintf("eap245-v3-live-%s 1.2.0 2026-12-25 %d %x md5 dist/eap245/live.tgz | Quicker\n", base, len(small), sha256.Sum256(small))), g.files["/dist/versions.txt"]...)
++	}
++	a.put("/etc/ap-base", "ab12\n")
++	list("other")
++	a.want(200, "POST", "/api/update", `{"do":"look"}`)
++	if u := a.updates(); u.New == nil || u.New.Live != nil {
++		t.Fatalf("a package for another OpenWrt: %+v", u.New)
++	}
++	list("ab12")
++	a.want(200, "POST", "/api/update", `{"do":"look"}`)
++	if u := a.updates(); u.New == nil || u.New.Live == nil {
++		t.Fatalf("no package: %+v", u.New)
++	}
++	a.want(200, "POST", "/api/update", `{"do":"install"}`)
++	for i := 0; i < 500 && !a.ran("live.sh"); i++ {
++		time.Sleep(10 * time.Millisecond)
++	}
++	if u := a.updates(); !a.ran("live.sh") || a.ran("sysupgrade") || u.Doing.What != "Installing" || !u.Doing.Live {
++		t.Fatalf("%+v, ran: %v", u.Doing, a.runs)
++	}
++	if b, err := os.ReadFile(a.s.path("/tmp/live.tgz")); err != nil || !bytes.Equal(b, small) {
++		t.Fatalf("the package: %v", err)
++	}
++}
++
+ func TestUpdate(t *testing.T) {
+ 	a := newAP(t)
+ 	a.want(401, "POST", "/api/update", `{"do":"install"}`)
 diff --git a/packaging/files/etc/config/unifi-openwrt b/packaging/files/etc/config/unifi-openwrt
 index 7490bd6..fcdd63f 100644
 --- a/packaging/files/etc/config/unifi-openwrt

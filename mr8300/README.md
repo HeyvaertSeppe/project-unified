@@ -190,16 +190,25 @@ The WireGuard server runs on this router, and you set it up in UniFi as always. 
 
 ## Updates
 
-By themselves. When there is a new version here, the page of the router says so, and UniFi shows its *Update* button at the Access Point XG. Press either one. **Internet and Wi-Fi are gone for about four minutes**;
-password, adoption and settings stay. Does UniFi offer a version of Ubiquiti, while there is nothing new here? Then the router says that it has it, and changes nothing. On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates. [How it works, and what it sends](../UPDATES.md).
+By themselves. When there is a new version here, the page of the router says so, and UniFi shows its *Update* button at the Access Point XG. Press either one. **Internet and Wi-Fi stay on** from version 1.0.5 on:
+only the programs of this project are replaced, which takes about a minute, and routing, Wi-Fi, DHCP and VPN are other programs. Does the new version not start well? Then the former one comes back by itself, and the page says so.
+Only when OpenWrt itself changes, which is rare, the router restarts, and then internet and Wi-Fi are gone for about four minutes; the page says beforehand which of the two it is. Password, adoption and settings stay.
+
+**From 1.0.4** the *Update* button still restarts the router, once. You can avoid that: `ssh root@192.168.1.1` (the address and the password of its page), and there, in one line:
+
+    mkdir -p /tmp/live && cd /tmp/live && wget -qO- https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/dist/mr8300/mr8300-live.tgz | tar -xz && sh live.sh
+
+It says `version 1.0.5 runs` after about half a minute. A version older than 1.0.4 refuses it, and changes nothing: use *Update* there.
+
+ Does UniFi offer a version of Ubiquiti, while there is nothing new here? Then the router says that it has it, and changes nothing. On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates. [How it works, and what it sends](../UPDATES.md).
 
 ### Update by hand
 
-Without internet on the router, or when you turned updates off:
+Without internet on the router, or when you turned updates off. This one is the whole image, so the router restarts:
 
 1. **Download** [`mr8300-update.bin`][mr8300-update.bin].
 2. On the page of the router: **Firmware**, *Install a file*, choose the file. The router checks it, and shows what it is.
-3. Leave *Keep the settings* on, and press **Update**. Wait four minutes; the page comes back by itself.
+3. Leave *Keep the settings* on, and press **Update**. Internet and Wi-Fi are gone for about four minutes; the page comes back by itself.
 
 Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first time, and would erase everything.
 

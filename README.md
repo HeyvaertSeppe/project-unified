@@ -99,7 +99,7 @@ flowchart LR
 | **Install new versions by itself** | the same, and installs it between 3 and 5 at night | the device |
 | **No updates** | looks for nothing, downloads nothing, installs nothing. UniFi shows no update, and when UniFi asks for one anyway, the device refuses | nobody |
 
-During an update a switch goes on working; an access point restarts, and its Wi-Fi is gone for about four minutes. On the MR8300 the internet is gone then too. Settings and adoption stay.
+During an update a switch goes on working; an access point restarts, and its Wi-Fi is gone for about four minutes. The MR8300 keeps internet and Wi-Fi on from version 1.0.5 on; only when OpenWrt itself changes, which is rare, it restarts too. Settings and adoption stay.
 
 ### With the button
 
