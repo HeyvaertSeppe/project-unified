@@ -22,7 +22,14 @@ pids() { pgrep -f '^(/usr/bin/uow |python3 /usr/lib/gateway/agent.py)' | sort | 
 restart() {	# procd starts the access point half again ten seconds later; its service has other programs too, which stay
 	rm -rf /usr/lib/gateway/__pycache__
 	/etc/init.d/gateway restart
-	kill $(pgrep -f '^/usr/bin/uow -ap ') 2>/dev/null
+	# The access point half ends when its work of the moment is done. With a Wi-Fi that keeps failing that took
+	# minutes, in which the former version went on: so after five seconds it has to go.
+	local old=$(pgrep -f '^/usr/bin/uow -ap ') n=0
+	kill $old 2>/dev/null
+	while [ -n "$old" ] && kill -0 $old 2>/dev/null && [ $n -lt 5 ]; do n=$((n + 1)); sleep 1; done
+	kill -9 $old 2>/dev/null
+	# The router looks for a mesh itself (1.0.6 to 1.0.8): that program keeps the radios busy. procd starts it again.
+	[ -z "$(uci -q get wireless.unifi_mesh)" ] || kill -9 $(pgrep -f '^/bin/sh /etc/unifi-openwrt/mesh.sh') 2>/dev/null
 	/etc/init.d/gateway-web restart
 }
 healthy() {	# they answer, and are still the same ones some time later

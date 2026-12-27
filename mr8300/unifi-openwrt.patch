@@ -2953,10 +2953,10 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 3c38815..bb8c023 100644
+index 8a35e0f..5580cc7 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
-@@ -43,7 +43,23 @@ socket() {
+@@ -44,7 +44,23 @@ socket() {
  	return 2
  }
  BOARD=/etc/board.json
@@ -2980,7 +2980,7 @@ index 3c38815..bb8c023 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -69,39 +85,53 @@ drop() {
+@@ -70,39 +86,53 @@ drop() {
  serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
  unserve() {
  	serving || return 0
@@ -3061,7 +3061,7 @@ index 3c38815..bb8c023 100644
  	uci commit wireless; wifi reload
  	logger -t unifi-mesh "offering the mesh to other APs"
  }
-@@ -113,7 +143,14 @@ offer() {
+@@ -114,7 +144,14 @@ offer() {
  		none=0 have=$((have + 1))
  		[ $have -ge 5 ] || return
  		[ "$(uci -q get wireless.$AP.ssid)|$(uci -q get wireless.$AP.key)|$(uci -q get wireless.$AP.device)|$(uci -q get wireless.$AP.vendor_elements)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_IE" ] &&
@@ -3077,7 +3077,7 @@ index 3c38815..bb8c023 100644
  	else
  		have=0 none=$((none + 1))
  		[ $none -ge 3 ] && unserve "no uplink"
-@@ -121,6 +158,8 @@ offer() {
+@@ -122,6 +159,8 @@ offer() {
  }
  have=0
  none=0
@@ -3086,7 +3086,7 @@ index 3c38815..bb8c023 100644
  join() {
  	uci -q delete wireless.$STA
  	uci batch <<UCI
-@@ -381,11 +420,9 @@ while :; do
+@@ -382,11 +421,9 @@ while :; do
  		sleep 5
  		continue
  	fi
@@ -3101,7 +3101,7 @@ index 3c38815..bb8c023 100644
  	if wired; then
  		lost=0 down=0 wait=60
  		meshing && drop "wired uplink back"
-@@ -395,8 +432,6 @@ while :; do
+@@ -396,8 +433,6 @@ while :; do
  		[ $lost -ge 20 ] && ! meshing && join
  		up=0
  		meshing && linked && up=1
@@ -3110,7 +3110,7 @@ index 3c38815..bb8c023 100644
  		offer $up
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
-@@ -447,11 +482,12 @@ func MeshAccept(serials ...string) []string {
+@@ -448,11 +483,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -3127,7 +3127,7 @@ index 3c38815..bb8c023 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -462,10 +498,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -463,10 +499,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}
