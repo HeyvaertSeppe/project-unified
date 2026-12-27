@@ -1,11 +1,14 @@
 """Reads the machine and builds what a gateway reports to UniFi, and what the page shows."""
 import ipaddress
 import json
+import logging
 import os
 import re
 import subprocess
 import time
 
+LOG = logging.getLogger("gateway")
+MISSED = 3    # so many failed pings in a row, one every 15 s, are an outage
 LEVEL = 5     # which generation of UniFi's configuration format to ask for; see tests/recorded
 FEATURES = {f: LEVEL for f in (
     "bridge-firewall firewall/filter firewall/mangle firewall/nat firewall/sets firewall/settings qos qos/ip routes/static "
@@ -46,6 +49,8 @@ def mask(prefix):
 class Stats:
     def __init__(self):
         self.prev, self.cpu, self.pings, self.clients, self.clients_t = {}, None, [], {}, 0
+        self.lost = self.back = self.missed = self.first = 0    # the internet: gone since, back since, failed pings in a row and when they began
+        self.answers = False            # a ping was ever answered; some providers block them
         self.at, self.air = {}, set()   # the switch port of each device, and who is on the Wi-Fi
         self.seen, self.disk = {}, {}
 
@@ -119,10 +124,30 @@ class Stats:
         """The device through which this address is reached."""
         return ((jout("ip", "-j", "route", "get", ip) or [{}])[0] or {}).get("dev", "")
 
-    def ping(self, target="1.1.1.1"):
+    def ping(self, targets=("1.1.1.1", "8.8.8.8")):
         """One ping; the last 20 make the latency and loss that UniFi shows."""
-        m = re.search(r"time=([\d.]+)", out("ping", "-c", "1", "-W", "2", target, timeout=5))
+        for t in targets:
+            m = re.search(r"time=([\d.]+)", out("ping", "-c", "1", "-W", "2", t, timeout=5))
+            if m:
+                break
         self.pings = (self.pings + [float(m.group(1)) if m else None])[-20:]
+        self.missed, self.answers = 0 if m else self.missed + 1, self.answers or bool(m)
+        if self.missed == 1:
+            self.first = time.monotonic()
+
+    def outage(self, wan):
+        """(seconds without internet, seconds with it); one of them is None. The cable or the address can be gone, or nothing answers any more
+        behind the modem."""
+        now = time.monotonic()
+        if not wan["up"] or self.answers and (self.missed >= MISSED or self.lost and self.missed):
+            if not self.lost:
+                self.lost = self.first if wan["up"] else now
+                LOG.warning("the internet connection is lost%s", ": nothing answers any more" if wan["up"] else "")
+            return max(1, int(now - self.lost)), None
+        if self.lost:
+            LOG.info("the internet connection is back, after %d s", now - self.lost)
+            self.lost, self.back = 0, now
+        return None, min(wan["uptime"], int(now - self.back))
 
     def latency(self):
         good = [p for p in self.pings if p is not None]
@@ -182,6 +207,9 @@ def inform(st, state, ports, extras, ident):
     sysstat, sys2 = st.system()
     lan_net = lans[0][1]
     latency, avail = st.latency()
+    down, up = st.outage(wan)
+    # UniFi writes "internet is down" and "is back" in its log when the one field makes place for the other
+    online = {"uptime": up} if down is None else {"downtime": down}
     names, up_name = ports["names"], ports["wan_name"]
     clients, where, macs = st.hosts(lans, leases), st.behind(), addresses(ports)
     phys = [(u, dev, u == up_name) for u, dev in sorted(names.items())]
@@ -208,7 +236,7 @@ def inform(st, state, ports, extras, ident):
     routes = [{"pfx": str(a.network), "nh": [{"intf": back.get(n, n), "t": "C>*"}]} for n, a, _ in lans]
     if wan["gateways"]:
         routes.append({"pfx": "0.0.0.0/0", "nh": [{"intf": up_name, "metric": "1/0", "t": "S>*", "via": wan["gateways"][0]}]})
-    monitor = {"target": "1.1.1.1", "type": "icmp", "availability": avail if wan["up"] else 0, "latency_average": latency}
+    monitor = {"target": "1.1.1.1", "type": "icmp", "availability": avail if down is None else 0, "latency_average": latency}
     return dict(ident, state=2, default=False, cfgversion=state.get("cfgversion", "?"), time=int(time.time()), uptime=st.uptime(),
                 ip=str(lan_net.ip), netmask=str(lan_net.netmask), uplink=up_name, fw_caps=3, has_eth1=True, has_dpi=False,
                 has_default_route_distance=True, has_dnsmasq_hostfile_update=True, has_vti=False, has_ssh_disable=True,
@@ -217,5 +245,5 @@ def inform(st, state, ports, extras, ident):
                 config_network_wan={"type": "dhcp"}, ipv4_active_leases=leases, port_table=pt, if_table=it, network_table=nets,
                 routes=routes, udapi_version={"versionDetail": FEATURES}, sys_stats=sys2, **{
                     "system-stats": sysstat, "ddns-status": {"dyndns": []}, "uptime_stats": {"WAN": {
-                        "uptime": wan["uptime"], "availability": monitor["availability"], "latency_average": latency, "time_period": 300,
+                        **online, "availability": monitor["availability"], "latency_average": latency, "time_period": 300,
                         "monitors": [monitor], "alerting_monitors": [dict(monitor)]}}})

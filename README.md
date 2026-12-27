@@ -108,6 +108,15 @@ This always works, also with **No updates**. Press the name of the file, and fol
 
 [UPDATES.md](UPDATES.md) has the rest: how it works inside, what is sent, taking updates from a copy of your own, and how to make a new version.
 
+## When the UniFi server is off
+
+You may switch the UniFi server off whenever you like, every night for example. All these devices keep their last settings on themselves, also when they restart in that time: internet, VLANs, Wi-Fi, PoE and routes keep working.
+
+- The page of the device says *UniFi server is offline*, with a grey dot. That is not a fault.
+- When the server is back, the device connects by itself, mostly within a minute after UniFi has started. You do not have to do anything.
+- What needs the server itself does not work in the meantime: changing settings in UniFi, and guest portals and logins that run on it.
+- Does a computer that you switch off run your DNS too? Then names stop working with it. That has nothing to do with UniFi: use another DNS server in the settings of your networks.
+
 ## Good to know
 
 - **Not made, endorsed or supported by Ubiquiti, Cisco, TP-Link, Linksys or OpenWrt.** Their names are only used to say what this works with. A new version of UniFi can

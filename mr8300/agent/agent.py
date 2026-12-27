@@ -19,6 +19,7 @@ import urllib.request
 
 import apply
 import check
+import discovery
 import inform
 import keep
 import road
@@ -31,6 +32,7 @@ DIR = os.environ.get("GATEWAY_STATE", "/etc/gateway/state")
 SOFTWARE = "/etc/ap-version"
 UOW = os.environ.get("GATEWAY_UOW", "/etc/unifi-openwrt/state/state.json")
 CONFIRM = 150          # seconds in which the controller must answer after a change, else the change is undone
+UPDATE_KNOWN, UPDATE_OWN, UPDATE_NOW = "/tmp/update.json", "/etc/ap-version", "/tmp/update-now"     # shared with the access point half
 SETTLE = 20            # and it must still answer so many seconds after it: one answer can slip through while the network is being changed
 ASLEEP = 240           # it did not answer for so long after a change was undone either: then it was away itself, and the change was not to blame
 STARTING = 300         # a controller that has just been switched on answers with errors for some minutes
@@ -40,6 +42,7 @@ CUT = (600, 3600, float("inf"))     # and those that cut off the controller, whi
 TRIAL = 300            # the same for a change on the page: in which the page must be opened again
 SILENT = 180           # the controller is silent: look where the access point half has found it
 FIRMWARE = "6.0.17.36539"
+SYSID = 0xA690         # Ubiquiti's number of a Gateway Max
 
 
 class Recent(logging.Handler):
@@ -377,7 +380,7 @@ class Agent:
     def silence(self):
         """The controller does not answer: since when, and is it only the controller? For the page."""
         now = time.monotonic()
-        self.away = self.away or time.time()
+        self.away = self.away or time.monotonic()
         if now > self.away_t:
             self.away_t = now + 60
             ip = host_of(self.s["inform_url"])
@@ -451,6 +454,18 @@ class Agent:
         except (OSError, ValueError):
             return ""
 
+    def newer(self):
+        """Is there a newer version of this software? The access point half looks, and writes it down."""
+        try:
+            with open(UPDATE_KNOWN) as f:
+                new = json.load(f)["new"]["version"]
+            with open(UPDATE_OWN) as f:
+                own = f.read().strip()
+            off = apply.run(["uci", "-q", "get", "unifi-openwrt.main.update"]).strip() == "off"
+            return not off and [int(x) for x in new.split(".")] > [int(x) for x in own.split(".")]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     def message(self):
         ports, extras = self.ports, self.applier.extras
         mac = ports["macs"]["lan"]          # what the switches in the network hear from this box, so UniFi draws them behind the gateway
@@ -474,6 +489,12 @@ class Agent:
         # This box has no Ubiquiti login, so until it is adopted it reports the network's address instead.
         return mac, dict(ident, state=0, default=True, ip=str(lan.network.network_address), uptime=self.stats.uptime(),
                          hostname="UBNT", netmask=str(lan.netmask))
+
+    def who(self):
+        """This box, for programs such as WiFiman that look for UniFi devices."""
+        p, name = self.ports, os.uname().nodename
+        return {"mac": p["macs"]["lan"], "model": p["model"]["model"], "sysid": SYSID, "firmware": self.s.get("firmware") or FIRMWARE,
+                "hostname": p["model"]["model_display"] if name in ("UBNT", "OpenWrt", "gateway") else name, "uptime": self.stats.uptime(), "adopted": self.adopted}
 
     def cycle(self):
         now = time.time()
@@ -504,7 +525,7 @@ class Agent:
             if code != 200 and self.adopted and (code == 404 or code >= 500):
                 self.odd = self.odd or time.monotonic()
                 if time.monotonic() - self.odd < STARTING:      # so does UniFi in the minutes in which it starts
-                    self.away = self.away or time.time()
+                    self.away = self.away or time.monotonic()
                     return self.say("the controller is starting")
             if code != 200:
                 return self.say("the controller answers %d%s" % (code, ". Was this gateway removed from UniFi? Then press Forget UniFi" if code in (400, 404) else ""))
@@ -550,7 +571,10 @@ class Agent:
             self.forget()
         elif kind == "upgrade":
             v = re.search(r"\d+\.\d+\.\d+[.+]\d+", "%s %s" % (a.get("version"), a.get("url")))
-            if v:       # the image of this box comes by its other half, the access point; UniFi is content when the version it asked for is reported
+            if self.newer():        # the image of this box comes by its other half, the access point, which looks for this file
+                open(UPDATE_NOW, "w").close()
+                LOG.info("update asked for in UniFi: the newest version of this software, for the whole box")
+            elif v:     # one of Ubiquiti's: UniFi is content when the version it asked for is reported
                 self.s["firmware"] = v.group(0).replace("+", ".")
                 self.save()
                 LOG.info("UniFi offered firmware %s for the gateway: reported as installed, nothing was changed", self.s["firmware"])
@@ -778,7 +802,7 @@ class Agent:
         ms, good = self.stats.latency()
         ip = self.elsewhere() or self.s["inform_url"]
         return {"stage": self.stage, "adopted": self.adopted, "contact": self.contact, "controller": host_of(ip), "cfgversion": self.s["cfgversion"],
-                "error": self.error, "refused": bool(self.s["refused"]), "waiting": bool(self.s["waiting"]), "again": self.next_try(), "notes": self.notes, "pending": bool(self.pending), "away": int(time.time() - self.away) if self.away else 0, "others": self.others,
+                "error": self.error, "refused": bool(self.s["refused"]), "waiting": bool(self.s["waiting"]), "again": self.next_try(), "notes": self.notes, "pending": bool(self.pending), "away": int(time.monotonic() - self.away) if self.away else 0, "others": self.others,
                 "report": self.read_text("cut.txt") if self.s["refused"] else "", "trial": bool(self.trial), "doing": self.doing,
                 "clash": str(clash.network) if clash else "", "mac": p["macs"]["lan"], "model": p["model"]["model_display"],
                 "wan": dict(w, port=p["wan"], link=p["wan"] in self.stats.prev and stats.read("/sys/class/net/%s/carrier" % p["wan"]) == "1", latency=ms, good=good,
@@ -824,6 +848,7 @@ class Agent:
     def run(self):
         self.ports_static = self.ports
         self.start()
+        discovery.start(self.stop, lambda: [n[1].network for n in self.applier.extras.get("lan") or []], self.who)
         while not self.stop.is_set():
             self.interval = 10
             self.work()

@@ -1,4 +1,4 @@
-Every package in this image of version 1.0.3: name, version, licence. Where the source is: SOURCES.md
+Every package in this image of version 1.0.4: name, version, licence. Where the source is: SOURCES.md
 
 apk-mbedtls                    3.0.5-r3                                   GPL-2.0-only
 ath10k-board-qca4019           20261019-r3                                see its source
@@ -246,29 +246,29 @@ resolveip                      2                                          GPL-2.
 rpcd                           2026.10.04~d99f703e-r1                     ISC
 rpcd-mod-iwinfo                2026.10.04~d99f703e-r1                     ISC
 sqm-scripts                    1.7.2-r1                                   GPL-2.0-only
-strongswan                     6.0.7-r1                                   GPL-2.0-or-later
-strongswan-charon              6.0.7-r1                                   GPL-2.0-or-later
-strongswan-ipsec               6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-aes             6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-constraints     6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-des             6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-gcm             6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-gmp             6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-hmac            6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-kdf             6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-kernel-netlink  6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-openssl         6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-pem             6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-pkcs1           6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-pubkey          6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-random          6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-sha1            6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-sha2            6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-socket-default  6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-updown          6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-vici            6.0.7-r1                                   GPL-2.0-or-later
-strongswan-mod-x509            6.0.7-r1                                   GPL-2.0-or-later
-strongswan-swanctl             6.0.7-r1                                   GPL-2.0-or-later
+strongswan                     6.0.7-r2                                   GPL-2.0-or-later
+strongswan-charon              6.0.7-r2                                   GPL-2.0-or-later
+strongswan-ipsec               6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-aes             6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-constraints     6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-des             6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-gcm             6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-gmp             6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-hmac            6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-kdf             6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-kernel-netlink  6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-openssl         6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-pem             6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-pkcs1           6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-pubkey          6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-random          6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-sha1            6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-sha2            6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-socket-default  6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-updown          6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-vici            6.0.7-r2                                   GPL-2.0-or-later
+strongswan-mod-x509            6.0.7-r2                                   GPL-2.0-or-later
+strongswan-swanctl             6.0.7-r2                                   GPL-2.0-or-later
 tc-tiny                        6.18.0-r2                                  GPL-2.0
 terminfo                       6.4-r3                                     MIT
 ubi-utils                      2.3.0-r1                                   GPLv2

@@ -1,6 +1,7 @@
 """python3 tests/test_mr8300.py      The gateway half of the Linksys MR8300. As root, nft itself also judges the firewall rules."""
 import http.client
 import http.server
+import ipaddress
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ sys.path.insert(0, AGENT)
 sys.dont_write_bytecode = True
 import agent
 import apply
+import discovery
 import road
 import setup
 import stats
@@ -308,6 +310,53 @@ class Mr8300(unittest.TestCase):
         a.cycle()
         self.assertEqual((a.pending, a.s["cfgversion"]), (None, "v1"))
 
+    def test_outage(self):
+        """UniFi writes "internet is down" when `uptime` makes place for `downtime`, and "is back" the other way round. A provider that blocks pings is no outage."""
+        clock, answers, wan = [1000.0], [True], {"up": True, "uptime": 900}
+        for n, f in (("time", type("T", (), {"monotonic": staticmethod(lambda: clock[0]), "time": time.time})), ("out", lambda *a, **k: "time=5.0 ms" if answers[0] else "")):
+            self.addCleanup(setattr, stats, n, getattr(stats, n))
+            setattr(stats, n, f)
+
+        def later(s, n, ping=True, **w):
+            for _ in range(n):
+                clock[0] += 15
+                answers[0] = ping
+                s.ping()
+            wan.update(w)
+            return s.outage(wan)
+        s = stats.Stats()
+        self.assertEqual(later(s, 1), (None, 900))
+        self.assertEqual(later(s, 2, False), (None, 900), "two lost pings are no outage")
+        self.assertEqual(later(s, 1, False), (30, None), "the modem has no line")
+        self.assertEqual(later(s, 30, False), (480, None))
+        self.assertEqual(later(s, 1), (None, 0))
+        self.assertEqual(later(s, 2), (None, 30))
+        self.assertEqual(later(s, 0, up=False), (1, None), "the cable is out")
+        self.assertEqual(later(s, 1, False), (15, None))
+        self.assertEqual(later(s, 1, True, up=True, uptime=4), (None, 0))
+        s = stats.Stats()
+        self.assertEqual(later(s, 40, False), (None, 4), "pings were never answered")
+        self.assertEqual(later(s, 1, False, up=False), (1, None))
+        self.assertEqual(later(s, 1, False, up=True), (None, 0))
+
+    def test_answers_wifiman(self):
+        """WiFiman asks in version 1 and 2 of the protocol, takes field 0x0C as the model and 0x0B as the name."""
+        a = self.box()
+        me, home = a.who(), [ipaddress.ip_network("10.0.2.0/24")]
+        for q in (b"\1\0\0\0", b"\2\0\0\0", b"\2\x08\0\0"):
+            r = discovery.answer(q, "10.0.2.9", "10.0.2.1", home, me)
+            self.assertEqual((r[0], int.from_bytes(r[2:4], "big")), (q[0], len(r) - 4))
+            f, i = {}, 4
+            while i < len(r):
+                n = int.from_bytes(r[i + 1:i + 3], "big")
+                f[r[i]] = r[i + 3:i + 3 + n]
+                i += 3 + n
+            self.assertEqual((f[0x0C], f[0x17], f[0x02][6:]), (b"UXGB", b"\0\0\0\0", bytes((10, 0, 2, 1))))
+            self.assertEqual((f[1], f[0x10]), (bytes.fromhex(LAN.replace(":", "")), b"\x90\xa6"))
+            self.assertTrue(f[0x03].startswith(b"UXGB.v6."))
+        for q, who in ((b"\1\0\0\0", "203.0.113.5"), (b"\2\6\0\0", "10.0.2.9"), (b"\1\0", "10.0.2.9"), (b"\1\0\0\5hello", "10.0.2.9")):
+            self.assertIsNone(discovery.answer(q, who, "10.0.2.1", home, me))
+
     def lan2(self):
         """A box that took over from a USG with a second LAN port: UniFi leaves the networks of that port out for a Gateway Max."""
         a = self.box("10.0.2.9")
@@ -379,6 +428,28 @@ class Mr8300(unittest.TestCase):
         road.neighbours = lambda dev, lan, first=(), wait=2: dict(answer)
         stats.Stats.behind, old = lambda s: {m: "lan1" for m in answer.values()}, stats.Stats.behind
         self.addCleanup(setattr, stats.Stats, "behind", old)
+
+    def test_update_from_unifi(self):
+        """A newer version of ours: the access point half gets the word. None: UniFi hears that Ubiquiti's is installed. Off: nothing is installed."""
+        a = self.box()[0] if isinstance(self.box(), tuple) else self.box()
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        names = agent.UPDATE_KNOWN, agent.UPDATE_OWN, agent.UPDATE_NOW
+        self.addCleanup(lambda: [setattr(agent, k, v) for k, v in zip(("UPDATE_KNOWN", "UPDATE_OWN", "UPDATE_NOW"), names)])
+        agent.UPDATE_KNOWN, agent.UPDATE_OWN, agent.UPDATE_NOW = d + "/known", d + "/own", d + "/now"
+        run, mode = apply.run, ["offer"]
+        self.addCleanup(setattr, apply, "run", run)
+        apply.run = lambda cmd, *x, **k: mode[0] + "\n" if cmd[-1] == "unifi-openwrt.main.update" else run(cmd, *x, **k)
+        with open(d + "/own", "w") as f:
+            f.write("1.0.9\n")
+        ask = {"_type": "upgrade", "version": "7.1.2.12345", "url": ""}
+        for new, how, real in ((None, "offer", False), ("1.0.9", "offer", False), ("1.0.10", "off", False), ("1.0.10", "offer", True)):
+            if new:
+                with open(d + "/known", "w") as f:
+                    json.dump({"new": {"version": new}}, f)
+            mode[0], a.s["firmware"] = how, ""
+            a.handle(ask)
+            self.assertEqual((os.path.exists(d + "/now"), a.s["firmware"]), (real, "" if real else "7.1.2.12345"), (new, how))
 
     def test_controller_goes_to_sleep(self):
         """The server is switched off right after a change: its neighbours answer, so the change was not to blame, and stays."""

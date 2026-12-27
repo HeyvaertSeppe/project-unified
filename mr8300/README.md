@@ -12,7 +12,7 @@ No software of Ubiquiti or Linksys is in it.
 
 > **Status: installs on a real MR8300** (from Linksys's firmware 1.1.10.210186), its web page works there, and a real controller adopted both halves. **The rest is only tested in a simulation so far:** a virtual
 > router with five ports and three simulated radios, against a real UniFi Network 10.6. That is the self-test, taking over by moving two cables, VLANs per port, Wi-Fi networks on a VLAN, offering the mesh to
-> another access point, forgetting, and going back. Reading the settings of a gateway is also tested with a real UniFi OS Server 6.0. Not known yet: how well the real radios work, a real UniFi access point that
+> another access point, choosing it as mesh parent in UniFi, messages when the internet is gone, forgetting, and going back. Reading the settings of a gateway is also tested with a real UniFi OS Server 6.0. Not known yet: how well the real radios work, a real UniFi access point that
 > meshes to it, the lights, the speed, and an update on a real one.
 > **Keep your present gateway** until this one has worked for some days, and tell how it went in an issue.
 
@@ -106,10 +106,25 @@ The light turns blue. If settings from UniFi cut the router off from the control
 UniFi leaves the networks of that port out of its settings without saying so. This router keeps them working as they were on the USG: they are marked *kept* on its page *Networks*, where you can also remove them.
 What you change about these networks in UniFi has no effect on the router.
 
+**Is your UniFi server off at night?** No problem; see [When the UniFi server is off](../README.md#when-the-unifi-server-is-off).
+
 **Did you adopt it before you moved the cables?** That is fine. It waits, UniFi shows *Getting Ready*, and as soon as you do part C the settings from UniFi come into use.
 
-**Meshing:** other UniFi access points can mesh to this one, on both 5 GHz radios, with all your VLANs. It needs *Settings, WiFi, Wireless Meshing* in UniFi. An access point chooses its parent itself. To choose for it: click
-that access point in *UniFi Devices*, *Settings*, *Mesh Parent*, and choose the Access Point XG. The MR8300 itself always needs its cable: it does not mesh to others.
+**Meshing:** other UniFi access points can mesh to this one, on both 5 GHz radios, with all your VLANs. The MR8300 itself does not mesh to others.
+
+1. In UniFi, *Settings, WiFi*: **Wireless Meshing** on.
+2. *UniFi Devices*, **Access Point XG**, *Settings*: **Mesh Parent** on. Did you adopt it with version 1.0.3 or older? Then turn *Mesh Parent* off, *Apply Changes*, turn it on, *Apply Changes*, once: UniFi only then writes it down.
+3. Wait some ten minutes. UniFi only offers a parent that has *heard* the other access point, so the Access Point XG listens around by itself. With clients on its Wi-Fi it does that one channel at a time, which takes longer.
+4. Click the other access point, *Settings*, and choose the Access Point XG as its uplink. Without a choice it picks a parent itself.
+
+**As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
+5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm. After a start such a channel first has to listen for radar, for one minute or ten.
+A narrower channel (40 MHz in place of 80) reaches further and is slower. More power than the law allows is not possible, on purpose.
+
+**The WiFiman app** and other programs that look for UniFi devices get the answer *Gateway Max*, from 1.0.4 on. Before, WiFiman went by the maker of the MAC address and called it a Belkin router.
+
+**Is the internet gone?** UniFi writes it in its *System Log*: *Internet Down* after some two minutes, *Internet Restored*, and how often it happened. The router notices it when the cable is out, when there is no address, and
+when nothing on the internet answers any more. UniFi can also send it to you: choose that in its notification settings.
 
 **VLAN per port:** *UniFi Devices, Gateway Max, Ports*: choose a port, then *Native VLAN* and *Tagged VLAN Management*. The page of the router, *Ports*, shows what each port has.
 
@@ -149,14 +164,14 @@ debug terminal, and the USB port. UniFi may show these anyway, because a real Ga
   where it is, or on a small computer. The MR8300 goes on when that is off.
 - **It is a router of 2019.** Expect less than the 2.5 Gbps that UniFi shows for a Gateway Max: the ports are 1 Gbps. How fast it is with a firewall and VLANs is not measured on a real one.
 - **Networks can reach each other**, as is normal in UniFi, unless you isolate them or make firewall rules. Between taking over and adopting, only the older kind of firewall rules is used, not the newer *zones*.
-- **UniFi's *Update* button** is only at the Access Point XG, and updates both halves: it is one box.
+- **UniFi's *Update* button** at the Access Point XG updates both halves: it is one box. At the Gateway Max it does the same.
 - **It works without the controller**, also after a power cut: it keeps the last settings.
 
 ## The light
 
 | | |
 | --- | --- |
-| amber, flashing | starting; or, once adopted, UniFi does not answer yet |
+| amber, flashing | starting; or, once adopted, waiting for UniFi, at most three minutes (then it shows its normal light, also without UniFi) |
 | amber | ready, waiting to be adopted |
 | blue | adopted and running |
 | blue, flashing fast | *Locate* |
@@ -166,7 +181,7 @@ debug terminal, and the USB port. UniFi may show these anyway, because a real Ga
 ## Updates
 
 By themselves. When there is a new version here, the page of the router says so, and UniFi shows its *Update* button at the Access Point XG. Press either one. **Internet and Wi-Fi are gone for about four minutes**;
-password, adoption and settings stay. On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates. [How it works, and what it sends](../UPDATES.md).
+password, adoption and settings stay. Does UniFi offer a version of Ubiquiti, while there is nothing new here? Then the router says that it has it, and changes nothing. On the page, *Settings*, you choose: tell me (how it starts), install by itself at night, or no updates. [How it works, and what it sends](../UPDATES.md).
 
 ### Update by hand
 
@@ -210,7 +225,8 @@ Not [`mr8300-install.bin`][mr8300-install.bin]: that one is only for the first t
     [Update](#update-by-hand), do part C, and press **Try them again**.
 - **UniFi says that the Access Point XG is *not broadcasting* a Wi-Fi network that is on.** Update to 1.0.2 or newer. Older versions turned a network off when you renamed one or added one before it, and all of them when the
   controller was away for a moment. After the update they come back by themselves. A 5 GHz network can take one to ten minutes after a start: on many channels the law wants the radio to listen for radar first.
-- **An access point meshes to another one, not to the MR8300.** See *Meshing* in [part D](#d-adopt), and restart that access point: it looks for a parent when it starts.
+- **UniFi does not offer the Access Point XG as a mesh parent, or an access point meshes to another one.** Update to 1.0.4 or newer, and follow *Meshing* in [part D](#d-adopt), also the step that turns *Mesh Parent* off and on.
+  Does an access point stay with its old parent? Restart it: it looks for a parent when it starts.
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** with SSH, after you put it in the place of the old gateway: that is right, it is another device on that address. On your computer: `ssh-keygen -R <address>`.
 - **A web browser warns about the certificate of your controller.** The MR8300 does not check that certificate when the controller has a private address (10.x, 172.16 to 31, 192.168.x), because it is one that the controller made
   itself. Read the settings only in a network that you trust.
