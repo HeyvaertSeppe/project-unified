@@ -121,7 +121,7 @@ This works between these access points, a [Linksys MR8300](../mr8300/README.md) 
 The access point then sends as strong as the law of your country allows on that channel, and not more. It leaves out the channels with radar, so for the longest distance on 5 GHz the MR8300 is the better parent.
 
 **It finds no mesh, while the parent is on?** Look at *Overview* on the page of this access point, at **Mesh**: it says what it does hear.
-- *It hears the Wi-Fi of your router ..., but no mesh in it*: the router does not offer one. Update an MR8300 to **1.0.10** or newer: it then always offers its mesh when *Wireless Meshing* is on in UniFi, also if UniFi forgot to pass on *Mesh Parent*,
+- *It hears the Wi-Fi of your router ..., but no mesh in it*: the router does not offer one. Update an MR8300 to **1.0.12** or newer: it then always offers its mesh when *Wireless Meshing* is on in UniFi, also if UniFi forgot to pass on *Mesh Parent*,
   and its page says at *Radios* if it is on the air.
 - *It hears the mesh ..., and tries to connect*, and that stays so: does it say that it is refused? Then the two do not have the same key. Restart both.
 - *It hears nothing*: too far, or 5 GHz is not there yet. On channels with radar the parent first has to listen, for one minute or ten after each start.
