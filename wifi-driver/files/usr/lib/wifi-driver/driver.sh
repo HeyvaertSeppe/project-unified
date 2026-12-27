@@ -41,6 +41,10 @@ load() {	# folder; true when all radios are there again
 	for m in $back; do [ ! -d /sys/module/$m ] || rmmod $m || return 1; done
 	# The maker's data only lies over OpenWrt's while the new driver starts: a restart always has OpenWrt's again.
 	[ "$1" = "$D" ] && [ -s $CAL ] && [ -e $FW ] && mount --bind $CAL $FW && over=1
+	# A radio whose chip names no country asks for that of the United States when its driver starts. At a start of the device
+	# UniFi's country comes after that, and counts. On a running one Linux takes the two together, and then no other any more:
+	# without a country first it goes as at a start.
+	[ -z "$up" ] || { iw reg set 00; sleep 1; iw reg reload; sleep 1; }
 	for m in $MODS; do insmod "$1/$m.ko" || { n=40; break; }; done
 	while [ $n -lt 40 ]; do
 		[ "$(phys | grep -c .)" -ge "$want" ] && break

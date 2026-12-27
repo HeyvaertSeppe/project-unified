@@ -129,6 +129,13 @@ This works between these access points, a [Linksys MR8300](../mr8300/README.md) 
 4. Compare with **Speed test**: *Only to your router* is the mesh alone, *Start* the mesh and the internet. Is the first much higher? Then your internet line is the limit, not the mesh.
 5. Did the mesh fall away? *Overview*, **What happened**, says when, and why as far as the radio tells it.
 
+**The strongest channel, or the other one?** An MR8300 offers its mesh on two channels: a low one (36 to 64) and a high one (100 and up), where more power is allowed. From 1.1.11 on a wireless bridge has a button for it: *Overview*, **Range**, *The mesh to your router*, **Use the strongest channel**.
+
+- It measures the speed on both, down and up, and keeps the strongest one, unless that one is slower here. That takes about two minutes, with twice up to half a minute without a connection.
+- Does the kept channel fall away later, three times in an hour, or does the router hardly answer on it? Then it goes to the other one by itself, and tries again after six hours.
+- **Let it choose by itself** ends this.
+- Does the button hear one channel only? A high channel is silent for one to ten minutes after the router starts, because it listens for radar.
+
 **Use 1.1.10 or newer for a [wireless bridge](#wireless-bridge-for-a-switch).** In older versions the 5 GHz radio could get the settings of the 2.4 GHz one after a restart, and then sent only 20 MHz wide.
 And update an MR8300 to 1.0.17: before that, a VLAN could stay away, and before 1.0.16 it could send an access point away when some answers got lost on a full line.
 
@@ -144,7 +151,17 @@ The speed test on the access point itself shows less than the mesh can do, becau
 - The country is the one that is set in UniFi, so set the one where the access point is. More than the law of that country allows is not possible, on purpose. Some devices keep the region that the factory stored in them; then the figures are
   those of that region, whatever UniFi says ([more](../mr8300/README.md#problems)).
 - *At best* is the most on any channel, not what it sends now. In the United States that is 30 dBm, but only on channels 149 to 165.
+- *Allowed* and *At best* show figures of another country (in Europe 30 dBm at best), after *Use TP-Link's radio data* or a change of the Wi-Fi driver? The radio then followed the rules of the United States. Update to 1.1.11 (MR8300: 1.0.18); the restart after the update puts it right.
 - 100 and 104 are the same at 80 MHz: the radio uses 100 to 112 together, and the number says which one is the main channel.
+
+### A device is slow on the Wi-Fi
+
+Most often it is on 2.4 GHz. That reaches further, but is some five times slower than 5 GHz, and laptops like to stay on it. From 1.1.11 on (MR8300: 1.0.18) *Overview*, **Wi-Fi devices** shows for each device the band, the signal and the speed of the link.
+
+1. **In UniFi:** the 5 GHz *Channel Width* of the access point on **80 MHz**, and *Band Steering* on, if your version of UniFi has it.
+2. **On this page:** **Ask devices to use 5 GHz**. A device on 2.4 GHz with a good signal (-65 dBm or better) is asked to change, three times at most. Nothing is disconnected: a device that has only 2.4 GHz stays. On the MR8300 this is on already.
+3. **On a Windows laptop that stays on 2.4 GHz:** *Device Manager*, *Network adapters*, the Wi-Fi adapter, *Properties*, *Advanced*, **Preferred Band**: **Prefer 5 GHz**. Is it not in the list? Install the Wi-Fi driver of the maker of the laptop.
+4. **Still slow on 5 GHz?** A mesh on the same radio shares the air with the devices. An MR8300 has two 5 GHz radios, and asks devices to take the one without the mesh first.
 
 ### The Wi-Fi driver
 
