@@ -56,15 +56,16 @@ there. New versions are first tried in the simulation, and not every one on a re
 | Its web page | **real**; the last repair (2.6.3) simulated | simulated | simulated | **real** | simulated | **real** |
 | Ports and VLANs from UniFi | **real** | simulated | simulated | - | - | **real** |
 | PoE from UniFi | simulated | simulated | simulated | - | - | - |
-| Wi-Fi networks from UniFi | - | - | - | **real** | simulated | simulated |
+| Wi-Fi networks from UniFi | - | - | - | **real** | simulated | **real** |
 | Internet and DHCP; taking over from a USG | - | - | - | - | - | **real** |
 | WireGuard, with traffic through the tunnel | - | - | - | - | - | simulated |
-| Offered as mesh parent in UniFi | - | - | - | simulated | simulated | simulated |
-| Wireless bridge: all VLANs to a switch, powerline as a reserve ([how](eap245/README.md#wireless-bridge-for-a-switch)) | - | - | - | simulated | without the reserve; not tried | - |
+| Mesh between an EAP245 and an MR8300, by radio | - | - | - | **real** | simulated | **real** |
+| Offered as mesh parent in UniFi's own list | - | - | - | simulated | simulated | simulated |
+| Wireless bridge: all VLANs to a switch, powerline as a reserve ([how](eap245/README.md#wireless-bridge-for-a-switch)) | - | - | - | **real** | without the reserve; not tried | - |
 | Message in UniFi when the internet is gone | - | - | - | - | - | simulated |
 | Recognised by the WiFiman app | no ([why](#good-to-know)) | no | no | simulated | simulated | simulated |
-| [Speed test](#speed-test) on its web page | simulated | simulated | simulated | simulated | simulated | simulated |
-| Update from its own page or by hand | **real**, by hand | simulated | simulated | simulated | simulated | **real** |
+| [Speed test](#speed-test) on its web page | simulated | simulated | simulated | **real** | simulated | simulated |
+| Update from its own page or by hand | **real**, by hand | simulated | simulated | **real** | simulated | **real** |
 | Update with UniFi's button | simulated | simulated | simulated | simulated | simulated | simulated |
 | Works on while the UniFi server is off | simulated | simulated | simulated | simulated | simulated | simulated |
 

@@ -8,7 +8,7 @@ same family of processor, Wi-Fi 5, two radios. Everything runs on the access poi
 >
 > In a virtual machine with simulated radios, with a real UniFi Network 10.6, this was tried step by step, and worked: finding the controller in four different networks, adopting, settings,
 > restart, forget and adopt again, a Wi-Fi network on a VLAN, WPA Enterprise with a login server, signing in on the web page, the rescue mode below up to the last command, and updating from the
-> page and with UniFi's *Update* button, up to the writing of the flash. Being offered as mesh parent, and the *Update* button with little memory, were tried there too. There is no report from a real access point yet about meshing by radio, and about the button that puts TP-Link's firmware back.
+> page and with UniFi's *Update* button, up to the writing of the flash. Being offered as mesh parent, and the *Update* button with little memory, were tried there too. On the real v3, meshing to a real [MR8300](../mr8300/README.md) works too, as a [wireless bridge](#wireless-bridge-for-a-switch) with all VLANs. There is no report from a real access point yet about the button that puts TP-Link's firmware back.
 > Begin with one EAP245 that you can do without for a while.
 
 ## Which one do you have?
@@ -130,7 +130,7 @@ This works between these access points, a [Linksys MR8300](../mr8300/README.md) 
 5. Did the mesh fall away? *Overview*, **What happened**, says when, and why as far as the radio tells it.
 
 **Use 1.1.10 or newer for a [wireless bridge](#wireless-bridge-for-a-switch).** In older versions the 5 GHz radio could get the settings of the 2.4 GHz one after a restart, and then sent only 20 MHz wide.
-And update an MR8300 to 1.0.16: before that, it could send an access point away when some answers got lost on a full line.
+And update an MR8300 to 1.0.17: before that, a VLAN could stay away, and before 1.0.16 it could send an access point away when some answers got lost on a full line.
 
 The speed test on the access point itself shows less than the mesh can do, because its small processor has to make all the traffic (the page says so when that is the limit). A computer on the cable behind it gives the true figure.
 
@@ -141,7 +141,10 @@ The speed test on the access point itself shows less than the mesh can do, becau
 - **Use the strongest channel** goes to such a channel, also when UniFi asks for another one. The 5 GHz Wi-Fi is away for one to three minutes, because on those channels a radio must listen for radar first. The same button goes back to the channel of UniFi.
 - On *Auto* in UniFi this access point leaves the channels with radar out by itself; the button includes them. An MR8300 uses them on *Auto* too.
 - An access point that is connected to a mesh follows the channel of the other side. Change it there.
-- The country is the one that is set in UniFi. More than the law of that country allows is not possible, on purpose.
+- The country is the one that is set in UniFi, so set the one where the access point is. More than the law of that country allows is not possible, on purpose. Some devices keep the region that the factory stored in them; then the figures are
+  those of that region, whatever UniFi says ([more](../mr8300/README.md#problems)).
+- *At best* is the most on any channel, not what it sends now. In the United States that is 30 dBm, but only on channels 149 to 165.
+- 100 and 104 are the same at 80 MHz: the radio uses 100 to 112 together, and the number says which one is the main channel.
 
 ### The Wi-Fi driver
 
@@ -152,7 +155,6 @@ From version 1.1.9 on there are two drivers for the radios in it: the one of Ope
 - The page shows which one runs, under **Firmware**, *Wi-Fi driver*, and has a button for the other. With SSH: `unifi driver`, `unifi driver old`, `unifi driver new`. A change takes the Wi-Fi away for about half a minute.
 
 **EAP245 v3 only: TP-Link's radio data.** Each radio needs data about its board: how many antennas, how much power on which channel. OpenWrt has none for this model and uses that of another board. Others report that this model then [sends no wider than 40 MHz](https://forum.openwrt.org/t/tp-link-eap245-v3-stuck-at-40mhz-on-5g/96626), and the data may be the reason; that is not proven. The button *Use TP-Link's radio data* downloads TP-Link's firmware from TP-Link's own server, checks it, and takes only that data out of it (it is not in this software). Compare with the speed test before and after; the same button takes it away again.
-The access point then sends as strong as the law of your country allows on that channel, and not more. It leaves out the channels with radar, so for the longest distance on 5 GHz the MR8300 is the better parent.
 
 **It finds no mesh, while the parent is on?** Look at *Overview* on the page of this access point, at **Mesh**: it says what it does hear.
 - *It hears the Wi-Fi of your router ..., but no mesh in it*: the router does not offer one. Update an MR8300 to **1.0.12** or newer: it then always offers its mesh when *Wireless Meshing* is on in UniFi, also if UniFi forgot to pass on *Mesh Parent*,

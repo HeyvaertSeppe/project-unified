@@ -10,10 +10,9 @@ An image that turns a Linksys MR8300 into **two UniFi devices in one box**:
 Everything runs on the router itself: OpenWrt 25.12.7, [unifi-openwrt](https://github.com/antoniocosta/unifi-openwrt) (GPL-2.0-or-later) for the Wi-Fi, and the gateway of this project.
 No software of Ubiquiti or Linksys is in it.
 
-> **Status: installs on a real MR8300** (from Linksys's firmware 1.1.10.210186), its web page works there, and a real controller adopted both halves. **The rest is only tested in a simulation so far:** a virtual
-> router with five ports and three simulated radios, against a real UniFi Network 10.6. That is the self-test, taking over by moving two cables, VLANs per port, Wi-Fi networks on a VLAN, offering the mesh to
-> another access point, choosing it as mesh parent in UniFi, messages when the internet is gone, forgetting, and going back. Reading the settings of a gateway is also tested with a real UniFi OS Server 6.0. Not known yet: how well the real radios work, a real UniFi access point that
-> meshes to it, the lights, the speed, and an update on a real one.
+> **Status: in use on one real MR8300**, in a home network with a real controller: installing (from Linksys's firmware 1.1.10.210186), its web page, both halves adopted, internet, VLANs, Wi-Fi, updates without a restart,
+> and an [EAP245](../eap245/README.md) that meshes to it with all VLANs. **Only tested in a simulation:** the self-test, messages when the internet is gone, choosing it as mesh parent in UniFi, WireGuard, forgetting, and going back; that was a virtual
+> router with five ports and three simulated radios, against a real UniFi Network 10.6. Not known yet: an access point of Ubiquiti that meshes to it, and the lights.
 > **Keep your present gateway** until this one has worked for some days, and tell how it went in an issue.
 
 **What you do, in short:** [A. install it at your desk](#a-install) → [B. test it, nothing changes in your network](#b-test-it-first) → [C. let it take over](#c-take-over-from-your-gateway), some seconds
@@ -119,7 +118,7 @@ What you change about these networks in UniFi has no effect on the router.
 4. Click the other access point, *Settings*, and choose the Access Point XG as its uplink. Without a choice it picks a parent itself.
 
 **As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
-5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm. After a start such a channel first has to listen for radar, for one minute or ten.
+5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm, and 149 and up only 14. After a start such a channel first has to listen for radar, for one minute or ten.
 The name of the mesh is visible, as a network `vwire-` with a row of letters and digits. UniFi hides it, but a hidden one is only found by asking, which is not allowed on those channels. Nobody can join it without the key, which UniFi made and only your access points have.
 A narrower channel (40 MHz in place of 80) reaches a little further and is half as fast. For a [fast mesh](../eap245/README.md#a-fast-mesh), choose **80 MHz** at the 5 GHz *Channel Width*. *Overview*, **Range** on the page shows what is allowed and has a button for the strongest channel ([more](../eap245/README.md#range)). More power than the law allows is not possible, on purpose.
 
@@ -286,8 +285,12 @@ From version 1.0.15 on there is a newer driver for the radios in it, beside the 
   Does an access point stay with its old parent? Restart it: it looks for a parent when it starts.
 - **An access point finds no mesh any more, while it worked before.** Update to **1.0.12** or newer. Versions 1.0.6 to 1.0.11 stopped offering the mesh as soon as an access point had connected to it, and looked for a mesh themselves. Older versions hid the name of the mesh (up to 1.0.6 on every channel, 1.0.7 on some), and offered none when UniFi had not passed on *Mesh Parent*.
   If the mesh falls off the air, the router starts that radio again by itself, within two minutes.
-- **Over the mesh only the default network works, not the other VLANs.** Update this router to **1.0.13**, and the access point (EAP245, EAP225) to **1.1.7** or newer. Both are needed.
+- **Over the mesh only the default network works, not the other VLANs.** Update this router to **1.0.17**, and the access point (EAP245, EAP225) to **1.1.7** or newer. Both are needed.
 - **Over the mesh one VLAN does not work, the others do.** Update this router to **1.0.17**. Before that it left out a VLAN whose number is also in the name of the Wi-Fi link, such as VLAN 2 with `phy2-ap1`: devices in that network behind the access point went offline. The access point needs no update for this.
+- **The page shows another channel than UniFi, such as 104 for 100.** At 80 MHz the radio uses 100, 104, 108 and 112 together; the number only says which of the four is the main one. The router can change that by itself, to agree with a neighbour, and
+  it makes no difference in speed. Is it a channel from another group? Then *Use the strongest channel* is on, in *Overview*, **Range**.
+- ***Range* names the country of UniFi, but the figures are those of another one.** The factory stores a region in the radios, and that can go before the country of UniFi. One router here kept to European
+  channels and power with *United States* in UniFi. This software does not change that. Use one that was sold in your own country, and set that country in UniFi. What the radios go by: `iw reg get`, by SSH.
 - **IPv6 does not come up, and the log says `wan6` is *down* and *setting up* again and again.** A former DHCPv6 program was still there. From 1.0.13 on the router stops that one itself.
 - **An update stays at *Looking for the newest version*.** The download stopped halfway, and up to 1.0.10 the router then waits for a quarter of an hour. Restart the router and update again, or install it by hand with SSH, as above. From 1.0.11 on it tries again by itself.
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** with SSH, after you put it in the place of the old gateway: that is right, it is another device on that address. On your computer: `ssh-keygen -R <address>`.
