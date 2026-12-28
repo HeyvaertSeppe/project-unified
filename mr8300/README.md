@@ -179,7 +179,7 @@ It reads rules for AdGuard Home (with exceptions, `*` and regular expressions), 
 - What was asked is only kept in memory, and does not leave the router.
 
 > Tested on a virtual MR8300 with the real lists: on and off for each network, a guest network too, a list for one network only, devices with another DNS server, own rules, a server that is away, and the ad blocker crashing or
-> hanging. It took 17 MB of memory. On a real TV box of a Belgian provider Prime Video plays with it, and its ads stay.
+> hanging. It took 17 MB of memory. On a real TV box in Europe Prime Video plays with it, and its ads stay.
 
 ### The ads in Prime Video
 
