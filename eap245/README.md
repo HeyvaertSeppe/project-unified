@@ -173,6 +173,8 @@ The speed test on the access point itself shows less than the mesh can do, becau
 
 **Use 1.1.14 or newer for the most speed.** These access points have one processor core, which moves the data and does everything else. Older versions looked at the mesh with some 30 small programs every second, and sent a full report to UniFi every second while its page or app was open. Now it only looks at the link itself every second, the rest every half a minute or when something changes, and the reports take at most a tenth of the time. When the mesh falls away port 1 still takes over just as fast. For a test, close the UniFi page and app all the same.
 
+**Still slow, and the busiest core is this device?** [This measurement](measure/README.md) shows what its processor is busy with.
+
 ### Range
 
 *Overview* has a part **Range**: the country, what each radio sends, what the law allows there on that channel, and what the best channel allows. In Europe that is 23 dBm on channels 36 to 48 and 27 dBm on 100 to 140, which is two and a half times as much.
