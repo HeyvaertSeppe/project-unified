@@ -564,6 +564,42 @@ class Mr8300(unittest.TestCase):
         c["udapi"]["qos/ip"] = {"global": {"enabled": True}}
         self.assertEqual(path(c), ([], False))
 
+    def test_work_over_all_cores(self):
+        """Internet -> Wi-Fi was the work of one core: its interrupts and OpenWrt's own choice for the ethernet were both core 0."""
+        irqs = {30: "c080000.ethernet:txq0", 31: "c080000.ethernet:rxq0", 32: "c080000.ethernet:txq4", 33: "c080000.ethernet:rxq2", 34: "c080000.ethernet:txq8",
+                35: "c080000.ethernet:rxq4", 36: "c080000.ethernet:txq12", 37: "c080000.ethernet:rxq6", 50: "ath10k_ahb", 51: "ath10k_ahb", 60: "ath10k_pci", 61: "bam_dma"}
+        hw = {50: 200, 51: 201}
+        with tempfile.TemporaryDirectory() as d:
+            def put(name, text):
+                os.makedirs(os.path.dirname(d + name), exist_ok=True)
+                open(d + name, "w").write(text + "\n")
+            put("/proc/interrupts", "           CPU0       CPU1       CPU2       CPU3\n" + "\n".join(
+                "%3d:     201201          0          0        201     GIC-0 %3d Level     %s" % (n, hw.get(n, 90 + n), name) for n, name in irqs.items()) + "\nIPI0:          0          0          0          0  CPU wakeup interrupts")
+            for n in irqs:
+                put("/proc/irq/%d/smp_affinity" % n, "f")
+            put("/sys/bus/cpu/devices/cpu3/online", "1")
+            for dev, queues in ("eth0", 4), ("wan", 1), ("wlan1", 1):
+                for q in range(queues):
+                    put("/sys/class/net/%s/queues/rx-%d/rps_cpus" % (dev, q), "1")
+            put("/sys/class/net/wlan1/phy80211/index", "1")
+            script = os.path.join(HERE, "../mr8300/files/usr/lib/gateway/cores.sh")
+            env = dict(os.environ, CORES_ROOT=d)
+            read = lambda name: open(d + name).read().strip()
+            # another interface than Wi-Fi is no reason to do anything
+            subprocess.run(["sh", script, "net"], env=dict(env, HOTPLUG_TYPE="net", ACTION="add", INTERFACE="wan"), check=True)
+            self.assertEqual(read("/proc/irq/31/smp_affinity"), "f")
+            for how, more in (["setup"], {}), (["1"], {}), (["net"], dict(HOTPLUG_TYPE="net", ACTION="add", INTERFACE="wlan1")):
+                put("/proc/irq/31/smp_affinity", "f")
+                r = subprocess.run(["sh", script] + how, env=dict(env, **more), capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stdout + r.stderr), (0, ""))
+                self.assertEqual({n: read("/proc/irq/%d/smp_affinity" % n) for n in irqs},
+                                 {30: "2", 31: "2", 32: "8", 33: "8", 34: "2", 35: "2", 36: "8", 37: "8", 50: "1", 51: "4", 60: "f", 61: "f"})
+                self.assertEqual([read("/sys/class/net/eth0/queues/rx-%d/rps_cpus" % q) for q in range(4)], ["8", "2", "8", "2"])
+                self.assertEqual((read("/sys/class/net/wlan1/queues/rx-0/rps_cpus"), read("/sys/class/net/wan/queues/rx-0/rps_cpus")), ("a", "1"))
+            for link in "/usr/libexec/platform/packet-steering.sh", "/etc/hotplug.d/net/30-cores":
+                self.assertEqual(os.readlink(d + link), "/usr/lib/gateway/cores.sh")
+        self.assertIn("cores.sh setup", open(os.path.join(HERE, "../mr8300/files/etc/init.d/gateway")).read())
+
     def test_page_and_agent_talk(self):
         did = []
 

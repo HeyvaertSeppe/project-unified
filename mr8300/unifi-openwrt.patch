@@ -4504,7 +4504,7 @@ index 0000000..5b37321
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index d78222c..fc2185b 100644
+index 95af2fb..71d7b7d 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
 @@ -375,8 +375,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
@@ -4518,7 +4518,7 @@ index d78222c..fc2185b 100644
   if(data!==undefined){o.method='POST';o.body=JSON.stringify(data)}
   let r
   try{r=await fetch('/api/'+path,o)}catch(e){throw Error('The access point does not answer.')}
-@@ -586,15 +587,20 @@ $('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
+@@ -588,15 +589,20 @@ $('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
  $('#sgo3').onclick=()=>measure({do:'start',to:'router'})
  
  // updates: what is going on may have been started in UniFi or by the clock
@@ -4542,7 +4542,7 @@ index d78222c..fc2185b 100644
    'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
   $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
   if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
-@@ -605,7 +611,7 @@ async function updates(u){
+@@ -607,7 +613,7 @@ async function updates(u){
   $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
   $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
   clearTimeout(fast)
@@ -4551,7 +4551,7 @@ index d78222c..fc2185b 100644
   if(d.what)fast=setTimeout(updates,1200)
  }
  $('#oshow').onclick=()=>show('firmware')
-@@ -726,7 +732,7 @@ $('#sgo').onclick=async()=>{
+@@ -728,7 +734,7 @@ $('#sgo').onclick=async()=>{
   $('#serr').hidden=true;$('#sgo').disabled=true
   try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
  }
@@ -4560,7 +4560,7 @@ index d78222c..fc2185b 100644
  
  // firmware
  const drop=$('#drop')
-@@ -766,7 +772,7 @@ $('#install').onclick=async()=>{
+@@ -768,7 +774,7 @@ $('#install').onclick=async()=>{
   }catch(e){bad(e.message)}
   $('#install').disabled=false
  }
@@ -4569,7 +4569,7 @@ index d78222c..fc2185b 100644
   clearInterval(timer);reset()
   $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
   const t0=Date.now(),bar=$('#wbar i')
-@@ -776,6 +782,9 @@ function wait(title,text,secs,leave){
+@@ -778,6 +784,9 @@ function wait(title,text,secs,leave){
    bar.style.width=Math.min(100,100*s/secs)+'%'
    if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
    if(s<8)return
@@ -4669,7 +4669,7 @@ index f2d8d3e..e7f8d82 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 9a497e7..d01cc43 100644
+index 015a858..f9b4c1b 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -51,7 +51,7 @@ const (
@@ -4723,7 +4723,7 @@ index 9a497e7..d01cc43 100644
  	mux.HandleFunc("POST /api/driver", s.with(false, s.driverDo))
  	mux.HandleFunc("GET /api/range", s.with(false, s.rangeState))
  	mux.HandleFunc("POST /api/range", s.with(false, s.rangeDo))
-@@ -268,6 +284,9 @@ func (s *Server) product() string {
+@@ -269,6 +285,9 @@ func (s *Server) product() string {
  	b := s.read("/tmp/sysinfo/board_name")
  	_, b, _ = strings.Cut(b, ",")
  	b, _, _ = strings.Cut(b, "-v")
@@ -4733,7 +4733,7 @@ index 9a497e7..d01cc43 100644
  	if b == "" {
  		return "Access point"
  	}
-@@ -477,7 +496,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+@@ -478,7 +497,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
  	}
  	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
  		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
@@ -4746,7 +4746,7 @@ index 9a497e7..d01cc43 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -738,7 +761,11 @@ func (s *Server) state() (st struct {
+@@ -739,7 +762,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -4759,7 +4759,7 @@ index 9a497e7..d01cc43 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -924,6 +951,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -925,6 +952,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -4771,7 +4771,7 @@ index 9a497e7..d01cc43 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -1023,7 +1055,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -1024,7 +1056,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {
@@ -4780,7 +4780,7 @@ index 9a497e7..d01cc43 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
-@@ -1039,7 +1071,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -1040,7 +1072,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  // network and this program.
  func (s *Server) flash(args ...string) error {
  	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))

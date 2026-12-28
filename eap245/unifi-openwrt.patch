@@ -8595,10 +8595,10 @@ index 0000000..6d35aa8
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..d78222c
+index 0000000..95af2fb
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,788 @@
+@@ -0,0 +1,790 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -9160,6 +9160,8 @@ index 0000000..d78222c
 +
 +// the speed test: the device measures, this page only looks on
 +let sline={down:[],up:[]},stimer=0
++// which of the two was the limit: one core that is full is enough
++const busy=r=>(r.cpu>=93?' The processor of this device was fully busy: the line itself can be faster.':r.there>=93?' One core of your router was fully busy: that was the limit.':'')+(r.cpu||r.there?' Busiest core: '+[r.cpu&&'this device '+r.cpu+'%',r.there&&'your router '+r.there+'%'].filter(x=>x).join(', ')+'.':'')
 +const mbit=x=>x>=100?Math.round(x):x>=10?x.toFixed(1):x.toFixed(2)
 +async function measure(data){
 + clearTimeout(stimer)
@@ -9177,7 +9179,7 @@ index 0000000..d78222c
 + put('#sdown',r.down,on=='down');put('#sup',r.up,on=='up');$('#sping').textContent=r.ping?r.ping.toFixed(r.ping<10?1:0):'\u2013'
 + $('#sbar').hidden=!on;$('#sbar i').style.width=r.percent+'%'
 + const via={air:'over the mesh',cable:'over port 1, so not over the mesh',other:'over the other cable of your switch, so not over the mesh',both:'first over one way and then over another, for the mesh came or went meanwhile'}[r.way]
-+ $('#ssays').textContent=on?{ping:r.to?'Asking your router':'Asking the server',wait:'The connection fell away. Waiting for it',down:'Downloading',up:'Uploading'}[on]:r.time&&!r.error?'Tested on '+day(r.time*1000)+(r.to?', only to your router':', to the internet')+(via?', '+via:'')+'. It used '+Math.round(r.used/1e6)+' MB.'+(r.dropped?' The connection fell away for a moment during the test.':'')+(r.cpu>=93?' The processor of this device was fully busy: the line itself can be faster.':''):''
++ $('#ssays').textContent=on?{ping:r.to?'Asking your router':'Asking the server',wait:'The connection fell away. Waiting for it',down:'Downloading',up:'Uploading'}[on]:r.time&&!r.error?'Tested on '+day(r.time*1000)+(r.to?', only to your router':', to the internet')+(via?', '+via:'')+'. It used '+Math.round(r.used/1e6)+' MB.'+(r.dropped?' The connection fell away for a moment during the test.':'')+busy(r):''
 + $('#sgo3').hidden=$('#smesh').hidden=!r.router;$('#sgo3').disabled=!!on
 + $('#sbad').hidden=!r.error||r.error=='Stopped.';$('#sbad').textContent=r.error
 + $('#sgo2').textContent=on?'Stop':r.time?'Test again':'Start';$('#sgo2').dataset.on=on||''
@@ -9389,7 +9391,7 @@ index 0000000..d78222c
 +</html>
 diff --git a/internal/webui/meshbest.go b/internal/webui/meshbest.go
 new file mode 100644
-index 0000000..18c3f09
+index 0000000..7fa946e
 --- /dev/null
 +++ b/internal/webui/meshbest.go
 @@ -0,0 +1,549 @@
@@ -9938,7 +9940,7 @@ index 0000000..18c3f09
 +	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 +	defer cancel()
 +	t := &speed{host: host, warm: 2 * time.Second, count: 5 * time.Second, pause: 2 * time.Second, r: speedResult{Doing: "ping", To: "router"}}
-+	t.run(ctx, func() (int64, int64) { return busyTime(s.read("/proc/stat")) })
++	t.run(ctx, func() cores { return busyTime(s.read("/proc/stat")) })
 +	r := t.state()
 +	return r.Down, r.Up, r.Error
 +}
@@ -11594,14 +11596,15 @@ index 0000000..79e6a66
 +}
 diff --git a/internal/webui/speed.go b/internal/webui/speed.go
 new file mode 100644
-index 0000000..2178af8
+index 0000000..80e8b78
 --- /dev/null
 +++ b/internal/webui/speed.go
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,527 @@
 +package webui
 +
 +import (
 +	"context"
++	"encoding/json"
 +	"errors"
 +	"fmt"
 +	"io"
@@ -11637,9 +11640,10 @@ index 0000000..2178af8
 +	Ping    float64 `json:"ping"`
 +	Down    float64 `json:"down"`
 +	Up      float64 `json:"up"`
-+	CPU     int     `json:"cpu"`  // the busiest it was, in percent
-+	Used    int64   `json:"used"` // bytes
-+	Time    int64   `json:"time"` // when it was ready
++	CPU     int     `json:"cpu"`   // the busiest core of this device over the whole of a direction, in percent
++	There   int     `json:"there"` // and that of the router, when it tells
++	Used    int64   `json:"used"`  // bytes
++	Time    int64   `json:"time"`  // when it was ready
 +	Error   string  `json:"error"`
 +	To      string  `json:"to"`      // "router": only as far as that; "" is the internet
 +	Way     string  `json:"way"`     // of a wireless bridge: "air", "cable" or "other"; "both" when it changed
@@ -11656,7 +11660,8 @@ index 0000000..2178af8
 +	warm, count time.Duration // not counted, and counted
 +	pause       time.Duration // before it is tried again
 +	way         func() string
-+	reach       func() bool // the router answers
++	reach       func() bool                 // the router answers
++	there       func(context.Context) cores // what the cores of the router did
 +
 +	router   bool
 +	routerAt time.Time
@@ -11753,8 +11758,8 @@ index 0000000..2178af8
 +				}
 +				return w
 +			}
-+			t.reach = s.reaches
-+			go func() { defer cancel(); t.run(ctx, func() (int64, int64) { return busyTime(s.read("/proc/stat")) }) }()
++			t.reach, t.there = s.reaches, s.routerCores()
++			go func() { defer cancel(); t.run(ctx, func() cores { return busyTime(s.read("/proc/stat")) }) }()
 +		}
 +		t.mu.Unlock()
 +	case "stop":
@@ -11770,23 +11775,57 @@ index 0000000..2178af8
 +	s.speedState(w, r)
 +}
 +
-+// busyTime reads what the processor did since the start, out of /proc/stat.
-+func busyTime(stat string) (busy, all int64) {
-+	l, _, _ := strings.Cut(stat, "\n")
-+	for i, f := range strings.Fields(l) {
-+		n, _ := strconv.ParseInt(f, 10, 64)
-+		if i == 0 || i > 8 {
++// cores: of each core how long it worked, and how long in all, since the start.
++type cores [][2]int64
++
++// busyTime reads them out of /proc/stat.
++func busyTime(stat string) (c cores) {
++	for _, l := range strings.Split(stat, "\n") {
++		f := strings.Fields(l)
++		if len(f) < 9 || !strings.HasPrefix(f[0], "cpu") || f[0] == "cpu" { // that is the sum
 +			continue
 +		}
-+		all += n
-+		if i != 4 && i != 5 { // idle, and waiting for a disk
-+			busy += n
++		var x [2]int64
++		for i, v := range f[1:9] {
++			n, _ := strconv.ParseInt(v, 10, 64)
++			x[1] += n
++			if i != 3 && i != 4 { // idle, and waiting for a disk
++				x[0] += n
++			}
 +		}
++		c = append(c, x)
 +	}
-+	return busy, all
++	return c
 +}
 +
-+func (t *speed) run(ctx context.Context, cpu func() (int64, int64)) {
++// busiest: how busy the core was that had the most to do between two moments, in percent. One core that is
++// full is the limit, also when the others do nothing.
++func (c cores) busiest(then cores) (most int) {
++	for i := range c {
++		if i < len(then) && c[i][1] > then[i][1] {
++			most = max(most, int(100*(c[i][0]-then[i][0])/(c[i][1]-then[i][1])))
++		}
++	}
++	return most
++}
++
++// routerCores asks a router with this software for its cores.
++func (s *Server) routerCores() func(context.Context) cores {
++	host := s.routerHost()
++	if host == "" {
++		return nil
++	}
++	c := &http.Client{Timeout: 2 * time.Second}
++	return func(ctx context.Context) (x cores) {
++		if a, err := ask(ctx, c, "GET", host+"cores", nil, 0); err == nil {
++			defer a.Body.Close()
++			json.NewDecoder(io.LimitReader(a.Body, 4096)).Decode(&x)
++		}
++		return x
++	}
++}
++
++func (t *speed) run(ctx context.Context, cpu func() cores) {
 +	host, warm, count, pause := t.host, t.warm, t.count, t.pause
 +	if host == "" {
 +		host = speedHost
@@ -11801,7 +11840,7 @@ index 0000000..2178af8
 +		return t.way()
 +	}
 +	from := way()
-+	d := &net.Dialer{Timeout: 5 * time.Second}
++	d := &net.Dialer{Timeout: 5 * time.Second, Control: roomy}
 +	tr := &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: speedLines, MaxConnsPerHost: speedLines, DisableCompression: true, WriteBufferSize: 64 << 10,
 +		ReadBufferSize: 16 << 10, ResponseHeaderTimeout: 10 * time.Second, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 +			c, err := d.DialContext(ctx, network, addr)
@@ -11866,7 +11905,7 @@ index 0000000..2178af8
 +			return
 +		}
 +		r.Percent = 100
-+		log.Printf("WEB: speed test: %.1f Mbps down, %.1f Mbps up, %.0f ms, processor %d%% %s %s", r.Down, r.Up, r.Ping, r.CPU, r.To, r.Way)
++		log.Printf("WEB: speed test: %.1f Mbps down, %.1f Mbps up, %.0f ms, processor %d%%, of the router %d%% %s %s", r.Down, r.Up, r.Ping, r.CPU, r.There, r.To, r.Way)
 +	})
 +}
 +
@@ -11993,7 +12032,7 @@ index 0000000..2178af8
 +}
 +
 +// measure lets some lines work at the same time, and counts what they move once they have come up to speed.
-+func (t *speed) measure(ctx context.Context, warm, count, pause time.Duration, from int, cpu func() (int64, int64), work func(context.Context, *atomic.Int64) error) (float64, error) {
++func (t *speed) measure(ctx context.Context, warm, count, pause time.Duration, from int, cpu func() cores, work func(context.Context, *atomic.Int64) error) (float64, error) {
 +	in, cancel := context.WithCancelCause(ctx)
 +	var n atomic.Int64
 +	var wg sync.WaitGroup
@@ -12026,7 +12065,20 @@ index 0000000..2178af8
 +	var at0 time.Time
 +	var n0, was int64
 +	then, moved := began, began
-+	b0, a0 := cpu()
++	var c0 cores
++	there := make(chan cores, 1)
++	// How busy both sides were, while the lines still work.
++	load := func() {
++		here, that := cpu().busiest(c0), 0
++		if t.there != nil {
++			select {
++			case x := <-there:
++				that = t.there(ctx).busiest(x)
++			default: // the first question has no answer yet
++			}
++		}
++		t.set(func(r *speedResult) { r.CPU, r.There = max(r.CPU, here), max(r.There, that) })
++	}
 +	tick := time.NewTicker(max(count/20, 10*time.Millisecond))
 +	defer tick.Stop()
 +	var why error
@@ -12042,17 +12094,16 @@ index 0000000..2178af8
 +			return mbps(was-n0, then.Sub(at0)), nil
 +		case <-tick.C:
 +			now, all := time.Now(), n.Load()
-+			b, a := cpu()
 +			rate := mbps(all-was, now.Sub(then))
 +			if at0.IsZero() && now.Sub(began) >= warm {
-+				at0, n0 = now, all
++				at0, n0, c0 = now, all, cpu()
++				if t.there != nil {
++					go func() { there <- t.there(ctx) }()
++				}
 +			}
 +			t.set(func(r *speedResult) {
 +				r.Now, r.Used = rate, r.Used+all-was
 +				r.Percent = from + min(50, int(50*now.Sub(began)/(warm+count)))
-+				if a > a0 {
-+					r.CPU = max(r.CPU, int(100*(b-b0)/(a-a0)))
-+				}
 +			})
 +			if all != was {
 +				moved = now
@@ -12065,11 +12116,12 @@ index 0000000..2178af8
 +			} else if still > pause/2 {
 +				t.set(func(r *speedResult) { r.Dropped = true })
 +			}
-+			was, then, b0, a0 = all, now, b, a
++			was, then = all, now
 +			if !at0.IsZero() && (now.Sub(at0) >= count || all >= speedMost && now.Sub(at0) > count/4) {
 +				if all == n0 {
 +					return 0, os.ErrDeadlineExceeded
 +				}
++				load()
 +				return mbps(all-n0, now.Sub(at0)), nil
 +			}
 +		}
@@ -12077,21 +12129,25 @@ index 0000000..2178af8
 +}
 diff --git a/internal/webui/speed_test.go b/internal/webui/speed_test.go
 new file mode 100644
-index 0000000..c8a16ab
+index 0000000..2a9372a
 --- /dev/null
 +++ b/internal/webui/speed_test.go
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,209 @@
 +package webui
 +
 +import (
 +	"context"
++	"encoding/json"
++	"fmt"
 +	"io"
 +	"net"
 +	"net/http"
 +	"net/http/httptest"
++	"os"
 +	"strconv"
 +	"strings"
 +	"sync"
++	"sync/atomic"
 +	"testing"
 +	"time"
 +)
@@ -12141,26 +12197,26 @@ index 0000000..c8a16ab
 +	status := 200
 +	x := &speed{host: paced(t, 80, &status).URL + "/__", pause: 200 * time.Millisecond, warm: 500 * time.Millisecond, count: 1500 * time.Millisecond}
 +	var busy int64
-+	x.run(context.Background(), func() (int64, int64) { busy++; return busy * 30, busy * 100 })
++	x.run(context.Background(), func() cores { busy++; return cores{{busy * 30, busy * 100}, {busy * 10, busy * 100}} })
 +	r := x.state()
 +	if r.Error != "" || r.Doing != "" || r.Down < 64 || r.Down > 96 || r.Up < 56 || r.Up > 110 || r.Ping <= 0 || r.CPU != 30 || r.Percent != 100 || r.Used == 0 || r.Time == 0 {
 +		t.Fatalf("%+v", r)
 +	}
 +	status = 429
 +	x.r = speedResult{}
-+	x.run(context.Background(), func() (int64, int64) { return 0, 0 })
++	x.run(context.Background(), func() cores { return nil })
 +	if r = x.state(); !strings.Contains(r.Error, "pause") || r.Doing != "" {
 +		t.Fatalf("%+v", r)
 +	}
 +	status = 200
 +	ctx, cancel := context.WithCancel(context.Background())
 +	time.AfterFunc(300*time.Millisecond, cancel)
-+	x.run(ctx, func() (int64, int64) { return 0, 0 })
++	x.run(ctx, func() cores { return nil })
 +	if r = x.state(); r.Error != "Stopped." {
 +		t.Fatalf("%+v", r)
 +	}
 +	x.host = "http://127.0.0.1:1/"
-+	x.run(context.Background(), func() (int64, int64) { return 0, 0 })
++	x.run(context.Background(), func() cores { return nil })
 +	if r = x.state(); !strings.Contains(r.Error, "Your router answers") || !r.Dropped {
 +		t.Fatalf("%+v", r)
 +	}
@@ -12212,12 +12268,12 @@ index 0000000..c8a16ab
 +	time.AfterFunc(1500*time.Millisecond, func() { mu.Lock(); way = "cable"; mu.Unlock() })
 +	x := &speed{host: "http://" + l.Addr().String() + "/__", pause: 300 * time.Millisecond, warm: 500 * time.Millisecond, count: 1500 * time.Millisecond,
 +		way: func() string { mu.Lock(); defer mu.Unlock(); return way }}
-+	x.run(context.Background(), func() (int64, int64) { return 0, 0 })
++	x.run(context.Background(), func() cores { return nil })
 +	if r := x.state(); r.Error != "" || r.Down < 55 || r.Down > 100 || r.Up < 50 || !r.Dropped || r.Way != "cable" {
 +		t.Fatalf("%+v", r)
 +	}
 +	x.host, x.reach = "http://127.0.0.1:1/", func() bool { return false }
-+	x.run(context.Background(), func() (int64, int64) { return 0, 0 })
++	x.run(context.Background(), func() cores { return nil })
 +	if r := x.state(); !strings.Contains(r.Error, "cannot reach your router") {
 +		t.Fatalf("%+v", r)
 +	}
@@ -12231,7 +12287,7 @@ index 0000000..c8a16ab
 +		t.Fatal("guest")
 +	}
 +	x := &speed{host: h.URL + "/speed/", pause: 200 * time.Millisecond, warm: 200 * time.Millisecond, count: 600 * time.Millisecond}
-+	x.run(context.Background(), func() (int64, int64) { return 0, 0 })
++	x.run(context.Background(), func() cores { return nil })
 +	r := x.state()
 +	t.Logf("%.0f down, %.0f up", r.Down, r.Up)
 +	if r.Error != "" || r.Down < 200 || r.Up < 200 || r.Dropped {
@@ -12248,16 +12304,50 @@ index 0000000..c8a16ab
 +}
 +
 +func TestBusyTime(t *testing.T) {
-+	if b, a := busyTime("cpu  10 0 20 60 5 0 5 0 0 0\ncpu0 1 1 1 1"); b != 35 || a != 100 {
-+		t.Fatal(b, a)
++	then := busyTime("cpu  0 0 0 0 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\ncpu1 5 0 0 5 0 0 0 0 0 0\nintr 5")
++	now := busyTime("cpu  0 0 0 0 0 0 0 0 0 0\ncpu0 10 0 20 60 5 0 5 0 0 0\ncpu1 5 0 0 5 0 0 97 3 0 0\nintr 9")
++	if len(now) != 2 || now[0] != [2]int64{35, 100} || now.busiest(then) != 100 || then.busiest(nil) != 0 {
++		t.Fatal(now, now.busiest(then))
++	}
++}
++
++// The router tells how busy its cores are, and the result has it.
++func TestSpeedTellsTheRoutersLoad(t *testing.T) {
++	s := New(t.TempDir())
++	h := httptest.NewServer(s.Handler())
++	defer h.Close()
++	var n atomic.Int64
++	s.Root = t.TempDir()
++	os.MkdirAll(s.Root+"/proc", 0o755)
++	stat := func(b, i int) {
++		os.WriteFile(s.Root+"/proc/stat", []byte(fmt.Sprintf("cpu 0\ncpu0 0 0 0 %d 0 0 %d 0 0 0\ncpu1 0 0 0 %d 0 0 0 0 0 0\n", i, b, i+b)), 0o644)
++	}
++	stat(0, 0)
++	c := func(ctx context.Context) (x cores) {
++		a, err := ask(ctx, http.DefaultClient, "GET", h.URL+"/speed/cores", nil, 0)
++		if err != nil {
++			t.Error(err)
++			return nil
++		}
++		defer a.Body.Close()
++		json.NewDecoder(a.Body).Decode(&x)
++		if k := n.Add(1); k%2 == 1 {
++			stat(int(k)*96, int(k)*4)
++		}
++		return x
++	}
++	x := &speed{host: h.URL + "/speed/", there: c, pause: 200 * time.Millisecond, warm: 200 * time.Millisecond, count: 600 * time.Millisecond}
++	x.run(context.Background(), func() cores { return nil })
++	if r := x.state(); r.Error != "" || r.There != 96 {
++		t.Fatalf("%+v", r)
 +	}
 +}
 diff --git a/internal/webui/speedconn.go b/internal/webui/speedconn.go
 new file mode 100644
-index 0000000..48926f3
+index 0000000..87bbfb1
 --- /dev/null
 +++ b/internal/webui/speedconn.go
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,189 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -12269,6 +12359,7 @@ index 0000000..48926f3
 +	"net/http"
 +	"os"
 +	"strconv"
++	"strings"
 +	"sync"
 +	"sync/atomic"
 +	"syscall"
@@ -12310,6 +12401,18 @@ index 0000000..48926f3
 +		}
 +	}
 +	return c
++}
++
++// roomy: a device with little memory lets a connection have less than a megabyte on its way. From a server
++// far away that is a limit of its own, so the lines of a test get more. (It counts double, for the administration.)
++func roomy(_, _ string, raw syscall.RawConn) error {
++	b, _ := os.ReadFile("/proc/sys/net/ipv4/tcp_rmem")
++	if f := strings.Fields(string(b)); len(f) == 3 {
++		if most, _ := strconv.Atoi(f[2]); most > 0 && most < 2<<20 {
++			raw.Control(func(fd uintptr) { syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUFFORCE, 1<<20) })
++		}
++	}
++	return nil
 +}
 +
 +func (c *lightConn) Read(p []byte) (n int, err error) {
@@ -12417,6 +12520,11 @@ index 0000000..48926f3
 +}
 +
 +// hasGuest: does this address answer a speed test?
++// guestCores: what each core of this device did, so that the test can say which of the two was the limit.
++func (s *Server) guestCores(w http.ResponseWriter, _ *http.Request) {
++	answer(w, busyTime(s.read("/proc/stat")))
++}
++
 +func hasGuest(ctx context.Context, c *http.Client, host string) bool {
 +	q, err := http.NewRequestWithContext(ctx, "GET", host+"down?bytes=0", nil)
 +	if err != nil {
@@ -12883,10 +12991,10 @@ index 0000000..f2d8d3e
 +}
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
 new file mode 100644
-index 0000000..9a497e7
+index 0000000..015a858
 --- /dev/null
 +++ b/internal/webui/webui.go
-@@ -0,0 +1,1071 @@
+@@ -0,0 +1,1072 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package webui is the access point's own page: what it is doing, which
@@ -13053,6 +13161,7 @@ index 0000000..9a497e7
 +	mux.HandleFunc("POST /api/parentbest", s.with(false, s.parentBestDo))
 +	mux.HandleFunc("GET /speed/down", speedGuest) // for an access point behind this one: zeros, without signing in
 +	mux.HandleFunc("POST /speed/up", speedGuest)
++	mux.HandleFunc("GET /speed/cores", s.guestCores)
 +	mux.HandleFunc("GET /mesh/ask", s.meshNonce) // for the same one: they agree on the channel of the mesh, with its password
 +	mux.HandleFunc("POST /mesh/ask", s.meshAsked)
 +	mux.HandleFunc("GET /api/meshchan", s.with(false, s.meshChanState))

@@ -1,0 +1,43 @@
+#!/bin/sh
+# Spreads the work of the network over the four cores of this router.
+#
+# Without this every interrupt arrives at core 0, and OpenWrt's own script (packet-steering.uc) gives the ethernet's further work to core 0
+# too. So one core did all of internet -> Wi-Fi: 450 Mbps from the internet and 400 to the mesh were possible, but only 200 through both.
+# Now:	core 0	the radio of channel 100 and up (its interrupt goes through PCIe and cannot be moved), and 2.4 GHz
+#	core 2	the radio of channel 36 to 64
+#	core 1 and 3	the ethernet: one takes a packet in, the other routes it. They change places for each next queue
+#
+# "cores.sh setup" makes OpenWrt call this instead of its own script, and after each new Wi-Fi interface. Take the two links away, and
+# "/etc/init.d/packet_steering reload" has the former state again.
+R=${CORES_ROOT:-}
+if [ "$1" = setup ]; then
+	mkdir -p "$R/usr/libexec/platform" "$R/etc/hotplug.d/net"
+	for l in usr/libexec/platform/packet-steering.sh etc/hotplug.d/net/30-cores; do
+		[ -L "$R/$l" ] || ln -sf /usr/lib/gateway/cores.sh "$R/$l"
+	done
+fi
+if [ "$HOTPLUG_TYPE" = net ]; then
+	[ "$ACTION" = add ] && [ -e "$R/sys/class/net/$INTERFACE/phy80211" ] || exit 0
+fi
+[ -e "$R/sys/bus/cpu/devices/cpu3" ] || exit 0
+
+put() { [ "$(cat "$2" 2>/dev/null)" = "$1" ] || echo "$1" > "$2"; } 2>/dev/null
+
+# number of the interrupt, and the cores for it (1 = core 0, 2 = core 1, 4 = core 2, 8 = core 3)
+awk '$1 ~ /^[0-9]+:$/ {
+	irq = $1; sub(":", "", irq); name = $NF; m = 0
+	if (name ~ /ethernet:[rt]xq[0-9]+$/) {		# four of each are in use: rxq0, 2, 4, 6 and txq0, 4, 8, 12
+		q = name; sub(/.*q/, "", q); m = int(q / (name ~ /:rxq/ ? 2 : 4)) % 2 ? 8 : 2
+	} else if (name == "ath10k_ahb") {		# 200 is 2.4 GHz, 201 is channel 36 to 64
+		m = $(NF - 2) == "201" || $(NF - 1) == "201" ? 4 : 1	# the number is before the word "Level", the counters are further away
+	}
+	if (m) print irq, m
+}' "$R/proc/interrupts" | while read -r irq m; do put "$m" "$R/proc/irq/$irq/smp_affinity"; done
+
+for q in "$R"/sys/class/net/eth0/queues/rx-*; do
+	case "$q" in *[02468]) put 8 "$q/rps_cpus" ;; *) put 2 "$q/rps_cpus" ;; esac
+done
+for d in "$R"/sys/class/net/*/phy80211; do	# what comes in over Wi-Fi: its radio takes it in, core 1 or 3 routes it
+	for q in "${d%/phy80211}"/queues/rx-*; do put a "$q/rps_cpus"; done
+done
+exit 0

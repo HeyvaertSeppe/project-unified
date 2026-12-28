@@ -169,7 +169,7 @@ A radio does one thing at a time. When phones and laptops use the same radio as 
 **Use 1.1.10 or newer for a [wireless bridge](#wireless-bridge-for-a-switch).** In older versions the 5 GHz radio could get the settings of the 2.4 GHz one after a restart, and then sent only 20 MHz wide.
 And update an MR8300 to 1.0.17: before that, a VLAN could stay away, and before 1.0.16 it could send an access point away when some answers got lost on a full line.
 
-The speed test on the access point itself shows less than the mesh can do, because its small processor has to make all the traffic (the page says so when that is the limit). A computer on the cable behind it gives the true figure.
+The speed test on the access point itself shows less than the mesh can do, because its small processor has to make all the traffic (the page says so when that is the limit, and shows how busy the router was too). A computer on the cable behind it gives the true figure.
 
 ### Range
 
