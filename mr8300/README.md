@@ -319,11 +319,31 @@ An access point does 400 Mbps to the router, but only 200 to the internet?
 
 1. **Test the router itself:** its page, *Speed test*. Is that slow too? Then it is the line, the modem or step 2, and not the Wi-Fi.
 2. **Turn *Smart Queues* off** in UniFi: *Settings, Internet*, your connection. For it the processor has to handle every packet by itself, without the fast path. On a fast line that can cost a lot of speed. Test with it on and off, and keep what you like best.
-3. **Update the router to 1.0.23 and the access point to 1.1.17**, and wait five minutes. Before that, the router left the channel of the mesh for a tenth of a second now and then, to hear other access points, and what was on its way got lost; after a lost packet a download from far away is slower for a while. 1.0.22 and 1.1.16 were also slower by themselves ([why](../eap245/README.md#the-most-speed-for-the-mesh)). Before 1.0.20, one of the four processor cores did everything between the internet and the Wi-Fi, so the two together were half as fast as each alone. Now the work is spread over all four. Before 1.0.19 what came in over Wi-Fi or the mesh also did not take the fast path.
-4. **Give the mesh a radio of its own**, and let it find the best channel: [the most speed for the mesh](../eap245/README.md#the-most-speed-for-the-mesh).
-5. **Look at *Busiest core*** below the result on the access point (from 1.1.13). It says how busy the access point and the router were. The one that is at 93% or more is the limit. Is that the access point? Update it. Below that it says how many packets got lost on the way, and where (with the router on 1.0.22 and the access point on 1.1.16).
-6. Test with a computer as well, on a cable. The small processor of an access point has to receive the whole test itself, besides the mesh.
-7. Is no core busy, and is it still slow? [This measurement](measure/README.md) shows where packets get lost or wait.
+3. **Update the router to 1.0.24 and the access point to 1.1.17**, and wait five minutes. Before 1.0.24 the small programs that empty the ethernet could end up on the processor core that was busy with the radio. 1.0.22 and 1.1.16 were slower by themselves ([why](../eap245/README.md#the-most-speed-for-the-mesh)). Before 1.0.20, one of the four cores did everything between the internet and the Wi-Fi. Before 1.0.19, what came in over Wi-Fi or the mesh did not take the fast path.
+4. **Is the router itself fast, and the mesh to the router too, but not the internet over the mesh?** Then turn on [two steps](#two-steps).
+5. **Give the mesh a radio of its own**, and let it find the best channel: [the most speed for the mesh](../eap245/README.md#the-most-speed-for-the-mesh).
+6. **Look at *Busiest core*** below the result on the access point (from 1.1.13). It says how busy the access point and the router were. The one that is at 93% or more is the limit. Is that the access point? Update it. Below that it says how many packets got lost on the way, and where (with the router on 1.0.22 and the access point on 1.1.16).
+7. Test with a computer as well, on a cable. The small processor of an access point has to receive the whole test itself, besides the mesh.
+8. Is no core busy, and is it still slow? [This measurement](measure/README.md) shows where packets get lost or wait.
+
+#### Two steps
+
+*Overview*, **Range**, *Internet over the mesh*: **Turn on two steps** (from 1.0.24). It is off until you turn it on, and off again with the same button. Nothing restarts.
+
+**What is most likely wrong without it?** Wi-Fi sends data in big groups, because that is how it gets fast. So the confirmations of a download come back in bursts, and the server then sends in bursts too. The modem or the provider can only keep a little waiting, and throws away what does not fit. After each loss the server slows down for a while, and the farther away it is, the longer that takes.
+So both halves are fast by themselves, but not the two together, and no setting of the Wi-Fi helps against that. A simulation with the same speeds, delays and groups gave 417 Mbps in the router itself, 220 over the mesh, and 412 over the mesh in two steps.
+
+**What does it do?** For devices behind an access point on the mesh, the router takes a download in itself, at its own pace, and sends it on over the mesh. What is in it stays unreadable for the router, as before: `https` is only passed on.
+
+**Does it work here?** Do the speed test on the access point **twice**, and look at the second one. The page of the router says how much went in two steps. Is it not faster? Turn it off again.
+
+Good to know:
+
+- It is for web traffic (TCP, ports 80, 443 and 8080) over IPv4. The rest goes as before: other ports, IPv6, and what a browser sends with QUIC. Devices on the router itself do not need it, and do not get it.
+- **The firewall of UniFi stays in charge.** The first connection of a device to a server goes straight through all the rules. Only when they let it through and the server answers, the next ones to the same server go in two steps, for ten minutes. A rule that you change counts at once for new connections.
+- Five connections in a row that do not get through? Then everything goes straight on for ten minutes. The same happens within half a minute when that program of the router is gone. An update or a restart of the router ends the connections that are open at that moment; apps make new ones by themselves.
+- It costs the processor of the router more than the fast path. The first test with it shows if that is a limit.
+- UniFi may count less traffic for these devices.
 
 ## How it was made
 

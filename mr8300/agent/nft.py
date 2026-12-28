@@ -343,6 +343,8 @@ class Firewall:
              + ["ct state { established, related } accept"]     # answers to what this box asks itself: no rule of UniFi may cut it off from the controller
              # a DNS question that the ad blocker's own table (adblock/server.go) sent to its port, also from a guest network
              + ["meta l4proto { tcp, udp } th dport 5300-5331 ct original proto-dst 53 accept"]
+             # and a download over the mesh that twostep.go sent to its port. Only what these tables sent there, not somebody who tries the port
+             + ["tcp dport 5340 ct status dnat accept"]
              + ["jump " + chain("INPUT"), last[policy["INPUT"]]]),
             ("forward", ["type filter hook forward priority filter; policy drop;"], fwd + [last[policy["FORWARD"]]]),
             ("output", ["type filter hook output priority filter; policy accept;"],

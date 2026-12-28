@@ -552,6 +552,8 @@ class Mr8300(unittest.TestCase):
         self.assertLess(chain.index("established"), chain.index("jump c_INPUT"))
         # the questions that the ad blocker's table sends to its ports, before UniFi's rules for guests drop them
         self.assertLess(chain.index("dport 5300-5331 ct original proto-dst 53 accept"), chain.index("jump c_INPUT"))
+        # and what twostep.go sends to its own, but nobody who tries that port
+        self.assertLess(chain.index("tcp dport 5340 ct status dnat accept"), chain.index("jump c_INPUT"))
 
     def test_fast_path_knows_the_networks(self):
         def path(c):
@@ -585,7 +587,14 @@ class Mr8300(unittest.TestCase):
             put("/sys/class/net/eth0/threaded", "0")
             put("/proc/sys/net/core/netdev_max_backlog", "4000")
             script = os.path.join(HERE, "../mr8300/files/usr/lib/gateway/cores.sh")
-            env = dict(os.environ, CORES_ROOT=d)
+            # the programs of the ethernet, in the order in which the driver starts them; 990 and 1001: not by the letters
+            eth = dict(zip((990, 991, 1000, 1001, 1002, 1003, 1004, 1005), ("eth0-12", "eth0-0", "eth0-11", "eth0-0", "eth0-10", "eth0-0", "eth0-9", "eth0-0")))
+            for pid, name in {**eth, 77: "eth01-3", 78: "phy0-8"}.items():
+                put("/proc/%d/comm" % pid, "napi/" + name)
+            put("/proc/79/comm", "procd")
+            put("/bin/taskset", '#!/bin/sh\necho "$*" >> "$CORES_ROOT/pinned"; echo "a mask"')
+            os.chmod(d + "/bin/taskset", 0o755)
+            env = dict(os.environ, CORES_ROOT=d, PATH=d + "/bin:" + os.environ["PATH"])
             read = lambda name: open(d + name).read().strip()
             # another interface than Wi-Fi is no reason to do anything
             subprocess.run(["sh", script, "net"], env=dict(env, HOTPLUG_TYPE="net", ACTION="add", INTERFACE="wan"), check=True)
@@ -600,6 +609,10 @@ class Mr8300(unittest.TestCase):
                 self.assertEqual((read("/sys/class/net/wlan1/queues/rx-0/rps_cpus"), read("/sys/class/net/wan/queues/rx-0/rps_cpus")), ("a", "1"))
                 # what version 1.0.22 changed is put back, for an update does not restart the router
                 self.assertEqual((read("/sys/class/net/eth0/threaded"), read("/proc/sys/net/core/netdev_max_backlog")), ("1", "1000"))
+                # each on the core of its interrupt: queue 3 taken in, 3 sent, 2, 2, 1, 1, 0, 0
+                self.assertEqual(sorted(read("/pinned").split("\n"), key=lambda l: int(l.split()[2])),
+                                 ["-p %d %d" % x for x in zip((8, 8, 2, 2, 8, 8, 2, 2), eth)])
+                os.remove(d + "/pinned")
             for link in "/usr/libexec/platform/packet-steering.sh", "/etc/hotplug.d/net/30-cores":
                 self.assertEqual(os.readlink(d + link), "/usr/lib/gateway/cores.sh")
         self.assertIn("cores.sh setup", open(os.path.join(HERE, "../mr8300/files/etc/init.d/gateway")).read())

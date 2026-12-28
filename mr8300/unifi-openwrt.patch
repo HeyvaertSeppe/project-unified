@@ -40,10 +40,10 @@ index b979504..3894e91 100644
  		strongPicks[key] = n
  		if b, err := json.Marshal(strongPicks); err == nil && strongPath != "" {
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index e8ae9dc..8b95370 100644
+index e8ae9dc..8d004b7 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
-@@ -48,6 +48,7 @@ import (
+@@ -48,11 +48,13 @@ import (
  	"syscall"
  	"time"
  
@@ -51,7 +51,13 @@ index e8ae9dc..8b95370 100644
  	"github.com/antoniocosta/unifi-openwrt/internal/device"
  	"github.com/antoniocosta/unifi-openwrt/internal/discovery"
  	"github.com/antoniocosta/unifi-openwrt/internal/inform"
-@@ -88,6 +89,12 @@ func main() {
+ 	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/translate"
++	"github.com/antoniocosta/unifi-openwrt/internal/twostep"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/unifiapi"
+ 	"github.com/antoniocosta/unifi-openwrt/internal/webui"
+ )
+@@ -88,6 +90,18 @@ func main() {
  	if os.Getenv("GOGC") == "" {
  		debug.SetGCPercent(25)
  	}
@@ -61,10 +67,16 @@ index e8ae9dc..8b95370 100644
 +		}
 +		return
 +	}
++	if len(os.Args) == 2 && os.Args[1] == "-twostep" { // the same box: downloads over the mesh, a program of its own too
++		if err := twostep.New().Main(); err != nil {
++			log.Fatal(err)
++		}
++		return
++	}
  	informURL := flag.String("url", "http://192.168.1.1:8080/inform", "controller inform URL (IP literal host), or \"auto\": the daemon on the AP looks for the controller")
  	console := flag.String("console", "192.168.1.1", "console host for read-only health checks")
  	macStr := flag.String("mac", "02:6f:77:72:74:01", "device MAC: made-up (02:...) without -ap; with -ap it must equal the AP's br-lan MAC")
-@@ -103,6 +110,7 @@ func main() {
+@@ -103,6 +117,7 @@ func main() {
  	flag.BoolVar(&bridgeMode, "bridge", false, "be a wireless bridge for a switch: always on the mesh, all VLANs on the cable, no Wi-Fi networks (with -mesh-uplink)")
  	flag.IntVar(&hwCaps, "hw-caps", 0, "hw_caps to claim (2 = LED colour, 16384 = LED brightness); 0 = the model's")
  	firmware := flag.String("firmware-version", "", "firmware version to report until the controller asks for an update (e.g. 99.99.99.99999, so that none is offered); empty = the model's")
@@ -72,7 +84,7 @@ index e8ae9dc..8b95370 100644
  	flag.StringVar(&portalListen, "portal-listen", "", "guest portal redirect endpoint (UniFi APs: :8882); empty = off")
  	flag.StringVar(&ledIdle, "led-idle", "", "idle LED effect instead of steady blue: \"rainbow\" (RGB LED rings, daemon on the AP); empty = blue like the UniFi model")
  	informEvery := flag.Duration("inform-every", 0, "inform at least this often (0 = the controller's interval, 10 s); 2s makes the panel's live bars move")
-@@ -201,6 +209,11 @@ func main() {
+@@ -201,6 +216,11 @@ func main() {
  			}
  			return
  		}
@@ -84,7 +96,7 @@ index e8ae9dc..8b95370 100644
  		if !strings.EqualFold(snap.MAC, mac.String()) {
  			log.Fatalf("refusing: -mac %s is not the AP's MAC (%s, %q)", mac, snap.MAC, snap.Model)
  		}
-@@ -211,8 +224,6 @@ func main() {
+@@ -211,8 +231,6 @@ func main() {
  		if len(snap.Radios) == 0 && len(snap.OffRadios) == 0 {
  			log.Printf("no Wi-Fi radio found: the UniFi will show this AP without radios (is a Wi-Fi driver installed, and rpcd-mod-iwinfo?)")
  		}
@@ -93,7 +105,7 @@ index e8ae9dc..8b95370 100644
  		if up := snap.UplinkPortName(); up != "" {
  			detectedUplink = up
  			switchPorts = snap.DownlinkPorts()
-@@ -251,6 +262,9 @@ func main() {
+@@ -251,6 +269,9 @@ func main() {
  			log.Fatal("-url auto needs the daemon on the AP (-ap local)")
  		}
  		seek = newSeeker(lanAddr("br-lan", snap.IP, snap.Netmask))
@@ -103,7 +115,7 @@ index e8ae9dc..8b95370 100644
  	}
  	myIP := ""
  	if snap != nil {
-@@ -332,6 +346,9 @@ func main() {
+@@ -332,6 +353,9 @@ func main() {
  			}
  			s.UplinkName, s.RearUplink = *uplinkName, model.RearUplinkPort()
  			dropJackUplink(s)
@@ -113,7 +125,7 @@ index e8ae9dc..8b95370 100644
  			if up := s.UplinkPortName(); up != "" {
  				detectedUplink = up
  				switchPorts = s.DownlinkPorts()
-@@ -347,8 +364,14 @@ func main() {
+@@ -347,8 +371,14 @@ func main() {
  			shapeReconcile(ap, s)
  			minRSSIKick(ap, s)
  			roamAssist(ap, s)
@@ -129,7 +141,7 @@ index e8ae9dc..8b95370 100644
  			scans.fields(f, s, info)
  			prev = s
  			return f
-@@ -360,7 +383,7 @@ func main() {
+@@ -360,7 +390,7 @@ func main() {
  	var found10001 *answers
  	var adoptedNow atomic.Bool
  	adoptedNow.Store(x.S.Adopted)
@@ -138,7 +150,7 @@ index e8ae9dc..8b95370 100644
  		version, name := x.S.Version, *hostname
  		found10001 = &answers{lan: lanAddr("br-lan", snap.IP, snap.Netmask), who: func() discovery.Identity {
  			return discovery.Identity{MAC: mac, Hostname: name, Model: model.Code, SysID: models.SysID(model.Code), Version: version, Uptime: uptime(), Adopted: adoptedNow.Load()}
-@@ -899,7 +922,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
+@@ -899,7 +929,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
  }
  
  // wifiAgain is when settings are tried again that were rolled back without
@@ -148,7 +160,7 @@ index e8ae9dc..8b95370 100644
  var (
  	wifiAgain time.Time
  	settled   bool // the rollbacks of a former run are cancelled
-@@ -981,6 +1005,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -981,6 +1012,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	}
  	id, how, err := ap.Apply(r.Ops, ll, 5*time.Minute)
  	if err != nil {
@@ -158,7 +170,7 @@ index e8ae9dc..8b95370 100644
  		log.Printf("APPLY FAILED (rollback armed if it got that far): %v", err)
  		if id != "" {
  			ap.RollbackNow(id)
-@@ -1001,7 +1028,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -1001,7 +1035,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	// 5-minute rollback.
  	ok, why := waitWifiHealth(ap.WifiHealth, time.Sleep)
  	cut := false
@@ -176,7 +188,7 @@ index e8ae9dc..8b95370 100644
  		// The radios say nothing about the wired side: a change to the
  		// address (static to DHCP on a network without a DHCP server) can
  		// leave the AP with healthy radios and no way to the controller.
-@@ -1064,7 +1100,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -1064,7 +1107,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  		return
  	}
  	log.Printf("apply %s: confirmed (%s)", id, why)
@@ -184,7 +196,7 @@ index e8ae9dc..8b95370 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -1130,6 +1165,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -1130,6 +1172,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -192,7 +204,7 @@ index e8ae9dc..8b95370 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1248,6 +1284,47 @@ var detectedUplink string
+@@ -1248,6 +1291,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -240,7 +252,7 @@ index e8ae9dc..8b95370 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1527,26 +1604,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1527,26 +1611,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			serve = true
  		}
  	}
@@ -285,7 +297,7 @@ index e8ae9dc..8b95370 100644
  		parent := "any parent"
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
-@@ -1741,6 +1827,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1741,6 +1834,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -3586,6 +3598,662 @@ index 95c79bd..1f47aea 100644
  
  	seen := map[string]bool{}
  	for k := range cfg {
+diff --git a/internal/twostep/twostep.go b/internal/twostep/twostep.go
+new file mode 100644
+index 0000000..945538b
+--- /dev/null
++++ b/internal/twostep/twostep.go
+@@ -0,0 +1,440 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Package twostep hands web traffic over the mesh on in two steps: the router
++// takes a download in itself, and sends it on over the mesh.
++//
++// Wi-Fi sends in big groups. So the confirmations of a device behind the mesh
++// come back in bursts, its server then sends in bursts as well, and the short
++// queue of the provider loses some of them. A server that is far away slows
++// down for seconds after each loss: 420 Mbps to the router and 430 over the
++// mesh then give 200 together. When the router takes it in itself, the
++// confirmations leave evenly, and each half goes at its own full speed.
++//
++// Only what UniFi's firewall lets through is taken: the first connection of a
++// device to a server goes straight on, and only when it passed all the rules
++// and the server answered, the next ones are taken for some minutes. The
++// devices are in the firewall for some seconds, and are put there again all the
++// time. So when this program is not there, everything goes straight on again.
++package twostep
++
++import (
++	"context"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"log"
++	"net"
++	"net/netip"
++	"os"
++	"os/exec"
++	"os/signal"
++	"path/filepath"
++	"regexp"
++	"runtime/debug"
++	"slices"
++	"strconv"
++	"strings"
++	"sync/atomic"
++	"syscall"
++	"time"
++	"unsafe"
++)
++
++const (
++	Switch = "/etc/gateway/twostep" // it is on when this file is there
++	Status = "/tmp/twostep.json"
++	Fresh  = 30 * time.Second // an older status is of a program that is not there any more
++	Port   = 5340             // the firewall of UniFi's settings lets it in (nft.py)
++
++	every   = 3 * time.Second
++	again   = 9 * time.Second  // the devices are told to the firewall anew
++	holdFor = 30               // seconds that they stay there
++	idle    = 10 * time.Minute // a telephone that sleeps must not be woken more often
++	most    = 1000             // connections at the same time
++	chunk   = 64 << 10         // bytes at a time: a core that does more in one go keeps the ethernet waiting
++	pipe    = 1 << 20          // each packet takes 4 KB of it, however small
++	tries   = 5                // connections in a row that do not get to their server: then it rests
++	files   = 6                // each connection has two sockets, and a pipe in both directions
++
++	table = "table inet twostep"
++	drop  = table + "\ndelete " + table + "\n"
++)
++
++// State is for the page.
++type State struct {
++	On      bool   `json:"on"`
++	Devices int    `json:"devices"` // behind the mesh
++	Open    int64  `json:"open"`    // connections now
++	Bytes   int64  `json:"bytes"`   // handed on since the start
++	Why     string `json:"why"`     // it does nothing now: "mesh", "wan", "full", "fails" or "firewall"
++}
++
++type Server struct {
++	Root string
++	Run  func(script string) error // nft
++	Gate func() bool               // the firewall lets in what is sent to the port
++	Most int64
++
++	open, bytes atomic.Int64
++	bad         atomic.Int64 // connections in a row that did not get to their server
++	rest        time.Time    // until then everything goes straight on
++	made        string       // what the table was made for; "" = it is not there
++	kids        []string
++	at          time.Time
++	last        State
++	told        time.Time
++}
++
++func New() *Server {
++	s := &Server{Run: nft, Gate: gate, Most: most}
++	var l syscall.Rlimit
++	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &l) == nil {
++		s.Most = min(s.Most, max(0, int64(l.Cur)-100)/files)
++	}
++	return s
++}
++
++func nft(script string) error {
++	c := exec.Command("nft", "-f", "-")
++	c.Stdin = strings.NewReader(script)
++	if out, err := c.CombinedOutput(); err != nil {
++		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
++	}
++	return nil
++}
++
++func gate() bool {
++	out, err := exec.Command("nft", "list", "chain", "inet", "gateway", "input").Output()
++	return err == nil && strings.Contains(string(out), fmt.Sprintf("dport %d ", Port))
++}
++
++func (s *Server) read(p string) string {
++	b, _ := os.ReadFile(filepath.Join(s.Root, p))
++	return strings.TrimSpace(string(b))
++}
++
++// -- the firewall ---------------------------------------------------------------------------------------------------
++
++var goodDev = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
++
++// wan: the interface to the internet, by the default route.
++func (s *Server) wan() (dev string) {
++	best := int64(-1)
++	for _, l := range strings.Split(s.read("/proc/net/route"), "\n") {
++		f := strings.Fields(l)
++		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" || !goodDev.MatchString(f[0]) {
++			continue
++		}
++		flags, _ := strconv.ParseInt(f[3], 16, 64)
++		metric, _ := strconv.ParseInt(f[6], 10, 64)
++		if flags&0x201 == 1 && (best < 0 || metric < best) { // it is up, and no route that refuses
++			best, dev = metric, f[0]
++		}
++	}
++	return
++}
++
++// behind: the MAC addresses of everything behind an access point on the mesh.
++// The bridges know them: they are at the ports with a name such as
++// phy1-ap4.sta1, or phy1-ap4.sta1.20 for VLAN 20.
++func (s *Server) behind() (macs []string) {
++	ports, _ := filepath.Glob(filepath.Join(s.Root, "/sys/class/net/*/brif/*.sta*"))
++	mesh := map[string][]int{}
++	for _, p := range ports {
++		b, _ := os.ReadFile(p + "/port_no")
++		if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 0, 32); err == nil {
++			br := filepath.Dir(filepath.Dir(p))
++			mesh[br] = append(mesh[br], int(n))
++		}
++	}
++	for br, nums := range mesh {
++		f, err := os.Open(br + "/brforward")
++		if err != nil {
++			continue
++		}
++		var all []byte
++		for b := make([]byte, 4096); ; { // whole entries only: 16 bytes each
++			n, err := f.Read(b)
++			all = append(all, b[:n]...)
++			if n == 0 || err != nil {
++				break
++			}
++		}
++		f.Close()
++		for ; len(all) >= 16; all = all[16:] { // address, port, "of the router itself", age, the rest of the port
++			if all[7] == 0 && slices.Contains(nums, int(all[6])|int(all[12])<<8) {
++				macs = append(macs, net.HardwareAddr(all[:6]).String())
++			}
++		}
++	}
++	slices.Sort(macs)
++	return slices.Compact(macs)
++}
++
++func elements(kids []string) string {
++	var l []string
++	for _, k := range kids {
++		l = append(l, fmt.Sprintf("%s timeout %ds", k, holdFor))
++	}
++	return strings.Join(l, ", ")
++}
++
++func rules(wan string, kids []string) string {
++	return drop + table + ` {
++	set kids { type ether_addr; flags timeout; elements = { ` + elements(kids) + ` }; }
++	set asked { type ipv4_addr . ipv4_addr . inet_service; size 8192; flags dynamic,timeout; timeout 30s; }
++	set known { type ipv4_addr . ipv4_addr . inet_service; size 8192; flags dynamic,timeout; timeout 10m; }
++	chain forward {
++		type filter hook forward priority filter + 5; policy accept;
++		ct state new oifname "` + wan + `" tcp dport { 80, 443, 8080 } ether saddr @kids add @asked { ip saddr . ip daddr . tcp dport }
++		iifname "` + wan + `" tcp flags & (syn | ack) == (syn | ack) ip daddr . ip saddr . tcp sport @asked add @known { ip daddr . ip saddr . tcp sport }
++	}
++	chain prerouting {
++		type nat hook prerouting priority dstnat - 4; policy accept;
++		ether saddr @kids ip saddr . ip daddr . tcp dport @known redirect to :` + strconv.Itoa(Port) + `
++	}
++}
++`
++}
++
++// look sees to it that the firewall has what belongs there now.
++func (s *Server) look(now time.Time) {
++	_, err := os.Stat(filepath.Join(s.Root, Switch))
++	x := State{On: err == nil, Open: s.open.Load(), Bytes: s.bytes.Load()}
++	if x.On {
++		kids, wan := s.behind(), s.wan()
++		x.Devices = len(kids)
++		// other rules of UniFi: what they let through is asked anew
++		want := wan
++		if i, err := os.Stat(filepath.Join(s.Root, "/etc/gateway/firewall.nft")); err == nil {
++			want += i.ModTime().String()
++		}
++		if s.bad.Load() >= tries { // while those servers did answer a moment ago
++			s.bad.Store(0)
++			s.rest = now.Add(10 * time.Minute)
++		}
++		switch {
++		case len(kids) == 0:
++			x.Why = "mesh"
++		case wan == "":
++			x.Why = "wan"
++		case now.Before(s.rest):
++			x.Why = "fails"
++		case x.Open >= s.Most:
++			x.Why = "full"
++		case want == s.made && slices.Equal(kids, s.kids) && now.Sub(s.at) < again && now.After(s.at):
++			x.Why = s.last.Why
++		case !s.Gate():
++			x.Why = "firewall"
++		default:
++			err := errors.New("new")
++			if want == s.made {
++				err = s.Run("flush set inet twostep kids\nadd element inet twostep kids { " + elements(kids) + " }\n")
++			}
++			if err != nil {
++				err = s.Run(rules(wan, kids))
++			}
++			if s.made, s.kids, s.at = want, kids, now; err != nil {
++				log.Printf("TWOSTEP: the firewall: %v", err)
++				s.made, x.Why = "", "firewall"
++			}
++		}
++	}
++	if (!x.On || x.Why != "") && s.made != "" {
++		if err := s.Run(drop); err != nil {
++			log.Printf("TWOSTEP: the firewall: %v", err)
++		}
++		s.made = ""
++	}
++	if x.On != s.last.On || x.Why != s.last.Why {
++		log.Printf("TWOSTEP: on: %v, devices behind the mesh: %d, not now because of: %q", x.On, x.Devices, x.Why)
++	}
++	if gone := now.Sub(s.told); x != s.last || gone >= again || gone < 0 {
++		s.last, s.told = x, now
++		b, _ := json.Marshal(x)
++		f := filepath.Join(s.Root, Status)
++		if os.WriteFile(f+".new", b, 0o644) == nil {
++			os.Rename(f+".new", f)
++		}
++	}
++}
++
++// -- the connections ------------------------------------------------------------------------------------------------
++
++var quiet = net.KeepAliveConfig{Enable: true, Idle: idle, Interval: time.Minute, Count: 5}
++
++// original: where the device wanted to go, before the firewall sent it here.
++func original(c *net.TCPConn) (to netip.AddrPort, err error) {
++	raw, err := c.SyscallConn()
++	if err != nil {
++		return
++	}
++	var b [16]byte // struct sockaddr_in
++	n := uint32(len(b))
++	var no syscall.Errno
++	if err = raw.Control(func(fd uintptr) {
++		_, _, no = syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, syscall.IPPROTO_IP, 80, uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&n)), 0) // SO_ORIGINAL_DST
++	}); err != nil {
++		return
++	}
++	if no != 0 {
++		return to, no
++	}
++	return netip.AddrPortFrom(netip.AddrFrom4([4]byte(b[4:8])), binary.BigEndian.Uint16(b[2:])), nil
++}
++
++func (s *Server) serve(l *net.TCPListener) {
++	for {
++		c, err := l.AcceptTCP()
++		if errors.Is(err, net.ErrClosed) {
++			return
++		}
++		if err != nil {
++			time.Sleep(100 * time.Millisecond)
++			continue
++		}
++		if s.open.Add(1) > s.Most+50 { // the firewall hears of it within seconds
++			end(c)
++			s.open.Add(-1)
++			continue
++		}
++		go func() {
++			defer s.open.Add(-1)
++			s.pass(c)
++		}()
++	}
++}
++
++// end closes both sides at once, as a connection that breaks does.
++func end(all ...*net.TCPConn) {
++	for _, c := range all {
++		c.SetLinger(0)
++		c.Close()
++	}
++}
++
++func (s *Server) pass(c *net.TCPConn) {
++	to, err := original(c)
++	if err == nil && to.Port() == Port { // it came here by itself
++		end(c)
++		return
++	}
++	var x net.Conn
++	if err == nil {
++		d := net.Dialer{Timeout: 10 * time.Second, KeepAliveConfig: quiet}
++		x, err = d.Dial("tcp4", to.String())
++	}
++	if err != nil {
++		s.bad.Add(1)
++		end(c)
++		return
++	}
++	s.bad.Store(0)
++	o := x.(*net.TCPConn)
++	for _, c := range []*net.TCPConn{c, o} { // not megabytes in front of a side that is slow
++		if raw, err := c.SyscallConn(); err == nil {
++			raw.Control(func(fd uintptr) { syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, 25, 256<<10) }) // TCP_NOTSENT_LOWAT
++		}
++	}
++	var half atomic.Bool // one of the two has said all it had to say
++	done := make(chan struct{})
++	go func() {
++		s.hand(o, c, &half)
++		close(done)
++	}()
++	s.hand(c, o, &half)
++	<-done
++	c.Close()
++	o.Close()
++}
++
++// hand gives everything that comes in at one side to the other. The data stay
++// in the kernel, they only go through a pipe. To wake up costs as much as many
++// packets, so a connection that is busy is looked at every two milliseconds.
++func (s *Server) hand(to, from *net.TCPConn, half *atomic.Bool) {
++	var p [2]int
++	in, err := from.SyscallConn()
++	out, err2 := to.SyscallConn()
++	if err != nil || err2 != nil || syscall.Pipe2(p[:], syscall.O_NONBLOCK|syscall.O_CLOEXEC) != nil {
++		end(to, from)
++		return
++	}
++	defer syscall.Close(p[0])
++	defer syscall.Close(p[1])
++	syscall.Syscall(syscall.SYS_FCNTL, uintptr(p[0]), 1031, pipe) // F_SETPIPE_SZ
++	try := func(rfd, wfd, most int) (n int64, err error) {
++		for {
++			k, err := syscall.Splice(rfd, nil, wfd, nil, most, 1|2) // SPLICE_F_MOVE, SPLICE_F_NONBLOCK
++			if err != syscall.EINTR {
++				return int64(k), err
++			}
++		}
++	}
++	var sum int64
++	since, busy := time.Now(), false
++	for {
++		if half.Load() {
++			from.SetReadDeadline(time.Now().Add(idle))
++		}
++		var n int64
++		var no error
++		if err := in.Read(func(fd uintptr) bool {
++			n, no = try(int(fd), p[1], chunk)
++			return no != syscall.EAGAIN
++		}); err != nil || no != nil {
++			end(to, from)
++			return
++		}
++		if n == 0 {
++			break
++		}
++		for left := n; left > 0; {
++			var k int64
++			if err := out.Write(func(fd uintptr) bool {
++				k, no = try(p[0], int(fd), int(left))
++				return no != syscall.EAGAIN
++			}); err != nil || no != nil || k == 0 {
++				end(to, from)
++				return
++			}
++			left -= k
++		}
++		s.bytes.Add(n)
++		sum += n
++		if d := time.Since(since); d >= 50*time.Millisecond {
++			busy = float64(sum) > 2e6*d.Seconds()
++			since, sum = since.Add(d), 0
++		}
++		if busy && n < chunk {
++			time.Sleep(2 * time.Millisecond)
++		}
++	}
++	to.CloseWrite()
++	if !half.Swap(true) {
++		to.SetReadDeadline(time.Now().Add(idle))
++	}
++}
++
++// Main runs until it is stopped.
++func (s *Server) Main() error {
++	debug.SetGCPercent(50)
++	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
++	defer stop()
++	s.Run(drop) // it may have been here before, and have stopped badly
++	c := net.ListenConfig{KeepAliveConfig: quiet}
++	l, err := c.Listen(ctx, "tcp4", fmt.Sprintf(":%d", Port))
++	if err != nil {
++		return err
++	}
++	go s.serve(l.(*net.TCPListener))
++	for ctx.Err() == nil {
++		s.look(time.Now())
++		select {
++		case <-ctx.Done():
++		case <-time.After(every):
++		}
++	}
++	s.Run(drop)
++	return nil
++}
+diff --git a/internal/twostep/twostep_test.go b/internal/twostep/twostep_test.go
+new file mode 100644
+index 0000000..7e6f902
+--- /dev/null
++++ b/internal/twostep/twostep_test.go
+@@ -0,0 +1,204 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package twostep
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++	"io"
++	"net"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++func put(t *testing.T, root, name string, b []byte) {
++	t.Helper()
++	p := filepath.Join(root, name)
++	os.MkdirAll(filepath.Dir(p), 0o755)
++	if err := os.WriteFile(p, b, 0o644); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// entry of brforward: address, port, "of the router itself", age, the rest of the port
++func entry(last byte, port int, own byte) []byte {
++	return []byte{2, 0, 0, 0, 0, last, byte(port), own, 9, 0, 0, 0, byte(port >> 8), 0, 0, 0}
++}
++
++func box(t *testing.T) string {
++	d := t.TempDir()
++	put(t, d, "/proc/net/route", []byte("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"+
++		"wg0\t00000000\t00000000\t0001\t0\t0\t50\t00000000\t0\t0\t0\n"+
++		"wan\t00000000\t010200C0\t0003\t0\t0\t10\t00000000\t0\t0\t0\n"+
++		"br-lan\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"+
++		"lo\t00000000\t00000000\t0201\t0\t0\t0\t00000000\t0\t0\t0\n"))
++	n := "/sys/class/net/"
++	put(t, d, n+"br-lan/brif/lan1/port_no", []byte("0x1\n"))
++	put(t, d, n+"br-lan/brif/phy1-ap4.sta1/port_no", []byte("0x103\n"))
++	put(t, d, n+"br-lan/brforward", slices.Concat(entry(1, 1, 0), entry(9, 0x103, 0), entry(3, 0x103, 1), entry(2, 0x103, 0), entry(4, 3, 0), []byte{1, 2}))
++	put(t, d, n+"br-uow20/brif/phy1-ap4.sta1.20/port_no", []byte("0x2\n"))
++	put(t, d, n+"br-uow20/brforward", slices.Concat(entry(2, 2, 0), entry(5, 2, 0)))
++	return d
++}
++
++func TestBehind(t *testing.T) {
++	s := &Server{Root: box(t)}
++	if got := strings.Join(s.behind(), " "); got != "02:00:00:00:00:02 02:00:00:00:00:05 02:00:00:00:00:09" {
++		t.Error(got)
++	}
++	if got := s.wan(); got != "wan" {
++		t.Error(got)
++	}
++	if s := (&Server{Root: t.TempDir()}); s.behind() != nil || s.wan() != "" {
++		t.Error("nothing is something")
++	}
++}
++
++func TestLook(t *testing.T) {
++	d := box(t)
++	put(t, d, "/etc/gateway/firewall.nft", []byte("x"))
++	os.MkdirAll(filepath.Join(d, "/tmp"), 0o755)
++	var ran []string
++	var bad error
++	open := true
++	s := &Server{Root: d, Most: 5, Gate: func() bool { return open }, Run: func(x string) error { ran = append(ran, x); return bad }}
++	now := time.Now()
++	step := func(what string, d2 time.Duration, want ...string) State {
++		t.Helper()
++		now, ran = now.Add(d2), nil
++		s.look(now)
++		if len(ran) != len(want) {
++			t.Fatalf("%s: %q", what, ran)
++		}
++		for i, w := range want {
++			if !strings.HasPrefix(ran[i], w) {
++				t.Errorf("%s: %q, want %q", what, ran[i], w)
++			}
++		}
++		var x State
++		b, _ := os.ReadFile(filepath.Join(d, Status))
++		if err := json.Unmarshal(b, &x); err != nil {
++			t.Fatal(what, err)
++		}
++		return x
++	}
++	const all, some = drop + table + " {", "flush set inet twostep kids\nadd element"
++	if x := step("off", 0); x.On || x.Devices != 0 {
++		t.Error(x)
++	}
++	put(t, d, Switch, nil)
++	if x := step("on", every, all); !x.On || x.Devices != 3 || x.Why != "" {
++		t.Error(x)
++	}
++	if r := ran[0]; !strings.Contains(r, `oifname "wan"`) || !strings.Contains(r, "elements = { 02:00:00:00:00:02 timeout 30s, 02:00:00:00:00:05 timeout 30s, ") || !strings.Contains(r, "redirect to :5340") {
++		t.Error(r)
++	}
++	step("nothing new", every)
++	step("nine seconds", 2*every, some)
++	step("the clock was set back", -time.Hour, some)
++	put(t, d, "/sys/class/net/br-uow20/brforward", entry(5, 2, 0))
++	put(t, d, "/sys/class/net/br-lan/brforward", entry(7, 0x103, 0))
++	if x := step("another device", every, some); x.Devices != 2 || !strings.Contains(ran[0], "{ 02:00:00:00:00:05 timeout 30s, 02:00:00:00:00:07 timeout 30s }") {
++		t.Error(x, ran)
++	}
++	os.Chtimes(filepath.Join(d, "/etc/gateway/firewall.nft"), now, now.Add(time.Hour))
++	step("other rules", every, all)
++	bad = errors.New("no such table")
++	if x := step("the firewall fails", again, some, all); x.Why != "firewall" {
++		t.Error(x)
++	}
++	bad = nil
++	if x := step("and works again", every, all); x.Why != "" {
++		t.Error(x)
++	}
++	s.open.Store(5)
++	if x := step("too many", every, drop); x.Why != "full" || x.Open != 5 {
++		t.Error(x)
++	}
++	s.open.Store(1)
++	step("fewer", every, all)
++	s.bad.Store(tries)
++	if x := step("nothing gets through", every, drop); x.Why != "fails" {
++		t.Error(x)
++	}
++	if x := step("it rests", 9*time.Minute); x.Why != "fails" {
++		t.Error(x)
++	}
++	step("and tries again", time.Minute, all)
++	open = false
++	if x := step("another firewall", again, drop); x.Why != "firewall" {
++		t.Error(x)
++	}
++	open = true
++	step("the right one", every, all)
++	os.Remove(filepath.Join(d, "/sys/class/net/br-lan/brif/phy1-ap4.sta1/port_no"))
++	os.Remove(filepath.Join(d, "/sys/class/net/br-uow20/brif/phy1-ap4.sta1.20/port_no"))
++	if x := step("no mesh", every, drop); x.Why != "mesh" || x.Devices != 0 {
++		t.Error(x)
++	}
++	os.Remove(filepath.Join(d, Switch))
++	if x := step("off again", every); x.On || x.Why != "" {
++		t.Error(x)
++	}
++}
++
++func pair(t *testing.T) (a, b *net.TCPConn) {
++	t.Helper()
++	l, err := net.Listen("tcp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer l.Close()
++	x, err := net.Dial("tcp4", l.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	y, err := l.Accept()
++	if err != nil {
++		t.Fatal(err)
++	}
++	return x.(*net.TCPConn), y.(*net.TCPConn)
++}
++
++func TestHand(t *testing.T) {
++	s := &Server{}
++	from, in := pair(t)
++	out, to := pair(t)
++	var half atomic.Bool
++	data := bytes.Repeat([]byte("0123456789abcde"), 1<<20)
++	go func(c *net.TCPConn) { c.Write(data); c.CloseWrite() }(from)
++	go s.hand(out, in, &half)
++	to.SetReadDeadline(time.Now().Add(20 * time.Second))
++	got, err := io.ReadAll(to)
++	if err != nil || !bytes.Equal(got, data) || s.bytes.Load() != int64(len(data)) || !half.Load() {
++		t.Fatal(err, len(got), s.bytes.Load(), half.Load())
++	}
++	to.Write([]byte("and back")) // only one direction has ended
++	b := make([]byte, 8)
++	if _, err := io.ReadFull(out, b); err != nil || string(b) != "and back" {
++		t.Error(err, string(b))
++	}
++	// one side breaks: the other one hears that, and not that it is a normal end
++	from, in = pair(t)
++	out, to = pair(t)
++	go s.hand(out, in, &half)
++	from.SetLinger(0)
++	from.Close()
++	to.SetReadDeadline(time.Now().Add(5 * time.Second))
++	if _, err := to.Read(b); err == nil || err == io.EOF || errors.Is(err, os.ErrDeadlineExceeded) {
++		t.Error("a broken connection:", err)
++	}
++	// nobody sent it here
++	a, c := pair(t)
++	s.pass(c)
++	a.SetReadDeadline(time.Now().Add(5 * time.Second))
++	if _, err := a.Read(b); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
++		t.Error("a direct call:", err)
++	}
++}
 diff --git a/internal/update/update.go b/internal/update/update.go
 index 10e8177..e2125b0 100644
 --- a/internal/update/update.go
@@ -3830,10 +4498,10 @@ index 37fc391..22e1561 100644
 +}
 diff --git a/internal/webui/gateway.go b/internal/webui/gateway.go
 new file mode 100644
-index 0000000..54419e9
+index 0000000..9bd638b
 --- /dev/null
 +++ b/internal/webui/gateway.go
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,212 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -3842,6 +4510,7 @@ index 0000000..54419e9
 +	"bytes"
 +	"context"
 +	_ "embed"
++	"encoding/json"
 +	"errors"
 +	"io"
 +	"log"
@@ -3855,6 +4524,7 @@ index 0000000..54419e9
 +	"time"
 +
 +	"github.com/antoniocosta/unifi-openwrt/internal/adblock"
++	"github.com/antoniocosta/unifi-openwrt/internal/twostep"
 +)
 +
 +// A box that is a gateway and an access point in one (Linksys MR8300). Its
@@ -3922,6 +4592,43 @@ index 0000000..54419e9
 +
 +func (s *Server) adblock(w http.ResponseWriter, r *http.Request) {
 +	s.pass(w, r, adblock.Socket, "/", "The ad blocker does not answer yet. After a start it takes about a minute.")
++}
++
++// twostepState: downloads for devices behind the mesh (internal/twostep). "" for a program that does not run.
++func (s *Server) twostepState(w http.ResponseWriter, r *http.Request) {
++	x := struct {
++		twostep.State
++		Want bool `json:"want"` // what was chosen; the program follows within seconds
++		Runs bool `json:"runs"`
++	}{}
++	if i, err := os.Stat(s.path(twostep.Status)); err == nil {
++		x.Runs = json.Unmarshal([]byte(s.read(twostep.Status)), &x.State) == nil && time.Since(i.ModTime()) < twostep.Fresh
++	}
++	_, err := os.Stat(s.path(twostep.Switch))
++	x.Want = err == nil
++	answer(w, x)
++}
++
++func (s *Server) twostepDo(w http.ResponseWriter, r *http.Request) {
++	var in struct{ On bool }
++	if !body(w, r, &in) {
++		return
++	}
++	if !s.gateway() {
++		fail(w, http.StatusBadRequest, "Only the router can do this.")
++		return
++	}
++	f := s.path(twostep.Switch)
++	err := os.Remove(f)
++	if in.On {
++		err = os.WriteFile(f, nil, 0o644)
++	}
++	if err != nil && !os.IsNotExist(err) {
++		log.Printf("WEB: twostep: %v", err)
++		fail(w, http.StatusInternalServerError, "The router could not store this.")
++		return
++	}
++	s.twostepState(w, r)
 +}
 +
 +func (s *Server) pass(w http.ResponseWriter, r *http.Request, socket, state, silent string) {
@@ -4009,10 +4716,10 @@ index 0000000..54419e9
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..f61a2ce
+index 0000000..45187cc
 --- /dev/null
 +++ b/internal/webui/gateway.html
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,519 @@
 +<!-- words:  -->
 +access point
 +router
@@ -4118,6 +4825,14 @@ index 0000000..f61a2ce
 +<!-- after:     <div class="card offer" id="offer" hidden><div><b id="oname"></b><p class="soft" id="onews"></p></div><button id="oshow">Show update</button></div> -->
 +    <p class="note bad" id="gerr" role="alert" hidden style="margin:0 0 16px"></p>
 +    <details class="card" id="grep" hidden><summary>What this router saw when it was cut off</summary><p class="soft">For who helps you find out why. There are no passwords in it.</p><pre class="key" id="grept" style="white-space:pre-wrap;user-select:all;font-size:12px"></pre></details>
++<!-- after: <div class="row"><button id="mcgo" disabled>Save</button><button class="quiet" id="mcfix"></button></div> -->
++      <div id="two" style="margin-top:24px" hidden>
++       <h2>Internet over the mesh</h2>
++       <p class="soft" id="twotext"></p>
++       <p id="twonow" role="status" hidden></p>
++       <p class="note bad" id="twoerr" role="alert" hidden></p>
++       <div class="row"><button id="twogo"></button></div>
++      </div>
 +<!-- before:    <section id="firmware" hidden> -->
 +   <section id="ports2" hidden>
 +    <h1>Ports</h1>
@@ -4272,7 +4987,24 @@ index 0000000..f61a2ce
 + put('#nkept',p,...k.map(n=>{const b=el('button','Remove '+n.name,'quiet');b.style.margin='10px 10px 0 0';b.onclick=()=>{if(confirm('Remove the network '+n.name+' from this router? Everything in it loses its connection.'))half({do:'remove',id:n.id}).catch(x=>alert(x.message))};return b}))
 +}
 +
++// two: downloads for the devices behind the mesh, in two steps
++async function two(){
++ let t;try{t=await api('twostep')}catch(e){return}
++ const n=(k,w)=>k+' '+w+(k==1?'':'s'),b=$('#twogo')
++ $('#twotext').textContent=t.want?'In two steps: the router takes a download in itself, and sends it on over the mesh. The first connection of a device to a server still goes straight on, so test the speed twice.':'Is a download from the internet much slower over the mesh than in this router itself? Then turn on two steps: the router takes the download in itself, and sends it on over the mesh.'
++ $('#twonow').hidden=!t.want
++ $('#twonow').textContent=!t.runs||!t.on?'It is starting.':t.why=='mesh'?'Nothing is connected over the mesh now.':t.why=='wan'?'There is no internet now.':t.why=='firewall'?'It waits for the firewall of this router.':t.why=='fails'?'It did not get through to the servers, so everything goes straight on now. It tries again within ten minutes.':(t.why=='full'?'There are too many connections now, so new ones go straight on. ':'')+n(t.devices,'device')+' behind the mesh. '+n(t.open,'connection')+' in two steps now, '+(t.bytes>=1e9?(t.bytes/1e9).toFixed(1)+' GB':Math.round(t.bytes/1e6)+' MB')+' so far.'
++ b.textContent=t.want?'Turn off':'Turn on two steps';b.className=t.want?'quiet':'';b.value=t.want?'':'1'
++ $('#two').hidden=false
++}
++$('#twogo').onclick=async e=>{
++ const b=e.currentTarget;$('#twoerr').hidden=true;b.disabled=true
++ try{await api('twostep',{on:!!b.value})}catch(x){$('#twoerr').textContent=x.message;$('#twoerr').hidden=false}
++ b.disabled=false;two()
++}
++
 +function drawGateway(s,g,d){
++ if(!$('#overview').hidden)two()
 + clearTimeout(gwfast)
 + const c=s.controller,w=g.wan||{},apOn=!!c.adopted,box=$('#disc')
 + const both=g.adopted&&apOn,old=g.plan&&(g.plan.from.name||g.plan.from.model)||'your old gateway'
@@ -4509,10 +5241,10 @@ index 0000000..f61a2ce
 +
 diff --git a/internal/webui/gateway_test.go b/internal/webui/gateway_test.go
 new file mode 100644
-index 0000000..5b37321
+index 0000000..31c66ef
 --- /dev/null
 +++ b/internal/webui/gateway_test.go
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,157 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -4528,6 +5260,9 @@ index 0000000..5b37321
 +	"path/filepath"
 +	"strings"
 +	"testing"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/twostep"
 +)
 +
 +func TestGatewayPage(t *testing.T) { // assemble panics when a piece has no place
@@ -4536,7 +5271,7 @@ index 0000000..5b37321
 +			t.Errorf("still in the page: %s", w)
 +		}
 +	}
-+	for _, id := range []string{`id="ports2"`, `id="take"`, `id="scard"`, "drawGateway(s,gw,d)"} {
++	for _, id := range []string{`id="ports2"`, `id="take"`, `id="scard"`, `id="two"`, "drawGateway(s,gw,d)"} {
 +		if strings.Count(string(gatewayPage), id) != 1 {
 +			t.Errorf("not once: %s", id)
 +		}
@@ -4579,6 +5314,54 @@ index 0000000..5b37321
 +		json.Unmarshal(w.Body.Bytes(), &a)
 +		if a.Asked != c[2] || (w.Code == 422) != (c[0] == "POST") {
 +			t.Error(w.Code, a.Asked)
++		}
++	}
++}
++
++func TestTwostep(t *testing.T) {
++	root := t.TempDir()
++	for _, d := range []string{"/etc/gateway", "/tmp"} {
++		os.MkdirAll(filepath.Join(root, d), 0o755)
++	}
++	s := &Server{Root: root}
++	type state struct {
++		On, Want, Runs bool
++		Devices        int
++		Bytes          int64
++		Error          string
++	}
++	ask := func(send string) (x state, code int) {
++		w := httptest.NewRecorder()
++		if send == "" {
++			s.twostepState(w, httptest.NewRequest("GET", "/api/twostep", nil))
++		} else {
++			s.twostepDo(w, httptest.NewRequest("POST", "/api/twostep", strings.NewReader(send)))
++		}
++		json.Unmarshal(w.Body.Bytes(), &x)
++		return x, w.Code
++	}
++	if x, c := ask(""); c != 200 || x != (state{}) {
++		t.Error(x, c)
++	}
++	if x, c := ask(`{"on":true}`); c != 400 || !strings.Contains(x.Error, "Only the router") {
++		t.Error(x, c) // an access point
++	}
++	os.WriteFile(filepath.Join(root, gatewayFile), []byte("{}"), 0o644)
++	if x, c := ask(`{"on":true}`); c != 200 || !x.Want || x.On || x.Runs {
++		t.Error(x, c)
++	}
++	f := filepath.Join(root, twostep.Status)
++	os.WriteFile(f, []byte(`{"on":true,"devices":3,"open":2,"bytes":5000000000,"why":""}`), 0o644)
++	if x, _ := ask(`{"on":true}`); x != (state{On: true, Want: true, Runs: true, Devices: 3, Bytes: 5e9}) {
++		t.Error(x)
++	}
++	os.Chtimes(f, time.Now(), time.Now().Add(-time.Minute)) // it stopped
++	if x, _ := ask(""); x.Runs || !x.Want {
++		t.Error(x)
++	}
++	for range 2 {
++		if x, c := ask(`{"on":false}`); c != 200 || x.Want {
++			t.Error(x, c)
 +		}
 +	}
 +}
@@ -4785,7 +5568,7 @@ index f2d8d3e..e7f8d82 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 4b99567..5ca4d3b 100644
+index 4b99567..ce200ef 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -51,7 +51,7 @@ const (
@@ -4830,16 +5613,18 @@ index 4b99567..5ca4d3b 100644
  		w.Write(page)
  	})
  	mux.HandleFunc("GET /api/hello", s.hello)
-@@ -159,6 +173,8 @@ func (s *Server) Handler() http.Handler {
+@@ -159,6 +173,10 @@ func (s *Server) Handler() http.Handler {
  	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
  	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
  	mux.HandleFunc("POST /api/original", s.with(false, s.original))
 +	mux.HandleFunc("/api/gateway", s.with(false, s.half))
 +	mux.HandleFunc("/api/adblock", s.with(false, s.adblock))
++	mux.HandleFunc("GET /api/twostep", s.with(false, s.twostepState))
++	mux.HandleFunc("POST /api/twostep", s.with(false, s.twostepDo))
  	mux.HandleFunc("POST /api/driver", s.with(false, s.driverDo))
  	mux.HandleFunc("GET /api/range", s.with(false, s.rangeState))
  	mux.HandleFunc("POST /api/range", s.with(false, s.rangeDo))
-@@ -273,6 +289,9 @@ func (s *Server) product() string {
+@@ -273,6 +291,9 @@ func (s *Server) product() string {
  	b := s.read("/tmp/sysinfo/board_name")
  	_, b, _ = strings.Cut(b, ",")
  	b, _, _ = strings.Cut(b, "-v")
@@ -4849,7 +5634,7 @@ index 4b99567..5ca4d3b 100644
  	if b == "" {
  		return "Access point"
  	}
-@@ -482,7 +501,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+@@ -482,7 +503,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
  	}
  	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
  		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
@@ -4862,7 +5647,7 @@ index 4b99567..5ca4d3b 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -743,7 +766,11 @@ func (s *Server) state() (st struct {
+@@ -743,7 +768,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -4875,7 +5660,7 @@ index 4b99567..5ca4d3b 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -929,6 +956,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -929,6 +958,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -4887,7 +5672,7 @@ index 4b99567..5ca4d3b 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -1028,7 +1060,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -1028,7 +1062,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {
@@ -4896,7 +5681,7 @@ index 4b99567..5ca4d3b 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
-@@ -1044,7 +1076,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -1044,7 +1078,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  // network and this program.
  func (s *Server) flash(args ...string) error {
  	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))

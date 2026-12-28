@@ -43,4 +43,15 @@ done
 # As OpenWrt has them. Version 1.0.22 had 0 and 4000 here, and an update does not restart the router
 put 1 "$R/sys/class/net/eth0/threaded"
 put 1000 "$R/proc/sys/net/core/netdev_max_backlog"
+
+# "threaded" makes eight small programs that empty the queues of the ethernet. Each belongs on the core of its interrupt, as OpenWrt
+# does it. From 1.0.20 to 1.0.23 they could be anywhere, also on core 0 while the radio kept that one busy: then a queue ran full.
+# napi/eth0-<number> takes in, the lowest number is queue 0. napi/eth0-0 is for what was sent, the last queue started first.
+grep -H '^napi/eth0-[0-9]*$' "$R"/proc/[0-9]*/comm 2>/dev/null | sed 's|.*/proc/\([0-9]*\)/comm:napi/eth0-|\1 |' | awk '
+	{ pid[NR] = $1 + 0; id[NR] = $2 + 0 }
+	END { for (i = 1; i <= NR; i++) {
+		n = 0
+		for (j = 1; j <= NR; j++) if (id[i] ? id[j] && id[j] < id[i] : !id[j] && pid[j] < pid[i]) n++
+		print (n + !id[i]) % 2 ? 8 : 2, pid[i]
+	} }' | while read -r m pid; do taskset -p "$m" "$pid" >/dev/null 2>&1; done
 exit 0
