@@ -118,6 +118,14 @@ Does not work: DFS events, the debug terminal, WPA3 Enterprise.
 **On its own** (*Automatic*) it does as UniFi's access points do: they all put their name, their model and "this is a mesh" in what they broadcast, also when the mesh is hidden, and it goes by that. A
 [wireless bridge](#wireless-bridge-for-a-switch) takes your router. Only when it has not heard that for a minute, another access point will do, but never one that hangs on its own switch: that leads nowhere, or round in a circle.
 
+**An access point without a cable that has Wi-Fi itself** (from 1.1.12 on), such as an EAP225 in the garden or at the end of the house, does both at once: it is on the mesh, and broadcasts your Wi-Fi networks on 2.4 and 5 GHz.
+
+- **Your router goes first.** Over another access point everything goes through the air twice on the same radio, so it can only do about half. That one also has less left for its own devices or its switch.
+- **Find the fastest**, on *Overview* at **Mesh**, measures each access point with a mesh that it hears, down and up to your router, and takes another one than the router only when that is at least 15 percent faster. It does this by itself too: a few minutes after it came on the mesh, and at night when a new one appeared. It takes about a minute for each, with its Wi-Fi away for up to half a minute some times. It needs a router that answers the test: an MR8300 from 1.0.16 on.
+- **The chosen one falls away?** After 40 seconds any other one will do. It goes back when the chosen one is there again. Falls that one away three times in an hour, then it is left alone for two hours.
+- **Over a wireless bridge:** an EAP245 that feeds a switch does not offer the mesh on, unless you tell it to: its page, *Overview*, **Pass the mesh on to other access points**.
+- **Which antennas?** An EAP225 has two of 5 dBi for 5 GHz ([data sheet](https://static.tp-link.com/upload/product-overview/2026/202603/20260305/Datasheet_EAP225%204.20.pdf)), an EAP245 v3 three of 4 dBi ([data sheet](https://static.tp-link.com/upload/product-overview/2026/202606/20260618/Datasheet_EAP245%203.0%20-%20EG%20ONLY.pdf)). At the same distance the EAP245 is mostly the faster one; the place matters more than the model.
+
 This works between these access points, a [Linksys MR8300](../mr8300/README.md) as parent, and UniFi's own. As far as possible: *Transmit Power* on **High** or **Auto**, *Channel* on **Auto**. For the 5 GHz *Channel Width*, see below.
 
 ### A fast mesh
@@ -126,15 +134,37 @@ This works between these access points, a [Linksys MR8300](../mr8300/README.md) 
 2. Look at **Mesh** on the page of this access point: the signal, how wide the channel is, and at what rate it sends and receives. Those rates are over the air; a bit more than half is left for data. So 360 Mbps gives at most about 200, and 867 Mbps about 500.
 3. Weaker than about -70 dBm, for example through several walls? Then 40 MHz holds better. Moving one of the two a few metres, or away from metal, does more than any setting.
 
-4. Compare with **Speed test**: *Only to your router* is the mesh alone, *Start* the mesh and the internet. Is the first much higher? Then your internet line is the limit, not the mesh.
+4. Compare with **Speed test**: *Only to your router* is the mesh alone, *Start* the mesh and the internet. Is the first much higher? Then the mesh is not the limit, but the router or the line: [what to look at](../mr8300/README.md#the-internet-is-slower-than-the-mesh).
 5. Did the mesh fall away? *Overview*, **What happened**, says when, and why as far as the radio tells it.
 
-**The strongest channel, or the other one?** An MR8300 offers its mesh on two channels: a low one (36 to 64) and a high one (100 and up), where more power is allowed. From 1.1.11 on a wireless bridge has a button for it: *Overview*, **Range**, *The mesh to your router*, **Use the strongest channel**.
+### The best channel, by itself
 
-- It measures the speed on both, down and up, and keeps the strongest one, unless that one is slower here. That takes about two minutes, with twice up to half a minute without a connection.
-- Does the kept channel fall away later, three times in an hour, or does the router hardly answer on it? Then it goes to the other one by itself, and tries again after six hours.
-- **Let it choose by itself** ends this.
-- Does the button hear one channel only? A high channel is silent for one to ten minutes after the router starts, because it listens for radar.
+An MR8300 offers its mesh on two radios: one for the channels 36 to 64, and one for 100 and up. A [wireless bridge](#wireless-bridge-for-a-switch) finds out which channel is the fastest, and the router goes to it. Nothing has to be set in UniFi for it.
+
+1. Update both: the MR8300 to **1.0.19**, and this access point to **1.1.12**.
+2. On the page of this access point: *Overview*, **Range**, *The mesh to your router*, **Find the best channel**. It takes three to ten minutes. Meanwhile the connection falls away some times, for up to half a minute.
+3. The table shows what each channel did, down and up. The fastest is kept, on both sides. One that is hardly slower (10 percent) and has more power goes before it, because it reaches further.
+
+- **It does this by itself too**, between 3 and 5 at night: once a week, or when the mesh is a quarter slower than when it was measured. The controller may be off then. *Not by itself at night* ends that.
+- The router changes the radio that the mesh is **not** using, so the two never lose each other. When nobody confirms a channel within twelve minutes, the router goes back by itself.
+- It also makes the channel 80 MHz wide, when UniFi has it narrower.
+- The two talk to each other with the key of the mesh, which only your own devices have. Nobody else can change the channel this way.
+- Channels 116 to 128 are left out: in Europe a radio must listen there for ten minutes first.
+- Does the kept channel fall away later, three times in an hour? Then it goes to the other radio by itself, and tries again after six hours.
+- Do you want the channels of UniFi? On the page of the **router**: *Overview*, **Range**, **Keep the channels of UniFi**.
+- With an older router it compares the two channels of that moment. Before 1.1.12 this search could fail in Europe: it also asked for channel 144, which is not allowed there, and the radio then refused the whole search.
+
+### The most speed for the mesh
+
+A radio does one thing at a time. When phones and laptops use the same radio as the mesh, they share its time.
+
+1. On the page of the MR8300: *Overview*, **Range**, *The mesh and your devices*, **Wi-Fi for devices**.
+2. Choose, and press **Save**:
+   - *Not on the 5 GHz radio of the mesh*: devices use 2.4 GHz and the other 5 GHz radio. This is the best choice for most.
+   - *Off: only the mesh*: this router has no Wi-Fi for devices at all any more. Only when other access points cover the place.
+3. The mesh stays on, whatever you choose. *On all radios* brings everything back.
+
+**What can you expect?** This only helps while devices are busy on that radio. The radios of an MR8300 have two antennas for each band, so the link is 867 Mbps at best, and a bit more than half of it is left for data: about 400 to 500 Mbps close by, and 300 to 400 at a link of 650. A cable is the only way to be sure of more.
 
 **Use 1.1.10 or newer for a [wireless bridge](#wireless-bridge-for-a-switch).** In older versions the 5 GHz radio could get the settings of the 2.4 GHz one after a restart, and then sent only 20 MHz wide.
 And update an MR8300 to 1.0.17: before that, a VLAN could stay away, and before 1.0.16 it could send an access point away when some answers got lost on a full line.
@@ -167,11 +197,13 @@ Most often it is on 2.4 GHz. That reaches further, but is some five times slower
 
 From version 1.1.9 on there are two drivers for the radios in it: the one of OpenWrt 25.12.7, and a newer one of the same maker ([ath10k-ct](https://github.com/greearb/ath10k-ct), December 2026). The newer one repairs, among other things, a fault in which the connection between two access points gets out of step, loses nearly everything, and [does not recover by itself](https://github.com/greearb/ath10k-ct/commit/94f6c04).
 
+**EAP245 v3: it sent 40 MHz wide only.** Many saw that this model [sends at half the speed at which it receives](https://forum.openwrt.org/t/tp-link-eap245-v3-stuck-at-40mhz-on-5g/96626), and it was [reported to OpenWrt](https://lists.openwrt.org/pipermail/openwrt-bugs/2020-October/000827.html) in 2020. The cause is in the driver. It gives the radio a list of allowed speeds, made for three antennas, but the radio reads it as one for four, and so finds no speed at all for 80 MHz. From 1.1.12 on the newer driver is repaired ([the change](../wifi-driver/patches/ath79/100-qca9982-80mhz.patch)). That was worked out from the code of the driver; it was not measured on a real EAP245 yet. Look at **Mesh** on *Overview*: "sends" should now be close to "receives". OpenWrt's own driver still has the fault, so use the newer one. The EAP225 and the MR8300 do not have it.
+
 - At each start OpenWrt's driver starts first, and then the newer one takes over.
 - OpenWrt's one comes back by itself when a radio is missing, when the radio keeps failing, when a start breaks off twice, or when the mesh is there only with OpenWrt's one.
 - The page shows which one runs, under **Firmware**, *Wi-Fi driver*, and has a button for the other. With SSH: `unifi driver`, `unifi driver old`, `unifi driver new`. A change takes the Wi-Fi away for about half a minute.
 
-**EAP245 v3 only: TP-Link's radio data.** Each radio needs data about its board: how many antennas, how much power on which channel. OpenWrt has none for this model and uses that of another board. Others report that this model then [sends no wider than 40 MHz](https://forum.openwrt.org/t/tp-link-eap245-v3-stuck-at-40mhz-on-5g/96626), and the data may be the reason; that is not proven. The button *Use TP-Link's radio data* downloads TP-Link's firmware from TP-Link's own server, checks it, and takes only that data out of it (it is not in this software). Compare with the speed test before and after; the same button takes it away again.
+**EAP245 v3 only: TP-Link's radio data.** Each radio needs data about its board: how many antennas, how much power on which channel. OpenWrt has none for this model and uses that of another board. The button *Use TP-Link's radio data* downloads TP-Link's firmware from TP-Link's own server, checks it, and takes only that data out of it (it is not in this software). Compare with the speed test before and after; the same button takes it away again.
 
 **It finds no mesh, while the parent is on?** Look at *Overview* on the page of this access point, at **Mesh**: it says what it does hear.
 - *It hears the Wi-Fi of your router ..., but no mesh in it*: the router does not offer one. Update an MR8300 to **1.0.12** or newer: it then always offers its mesh when *Wireless Meshing* is on in UniFi, also if UniFi forgot to pass on *Mesh Parent*,

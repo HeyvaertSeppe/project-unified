@@ -10,4 +10,10 @@ while read -r set which kind fam dev; do
 	echo "flush set inet gateway $set"
 	[ -n "$list" ] && echo "add element inet gateway $set { $(echo $list | tr ' ' ',') }"
 done < /etc/gateway/addrsets > /tmp/addrsets.nft
-nft -f /tmp/addrsets.nft
+nft -f /tmp/addrsets.nft; rc=$?
+# What comes in over Wi-Fi (and over the mesh) reaches the fast path of firewall.nft by its network, not by a port. Without these only the
+# download of such a device went that way, and its upload and its answers went past all the rules, packet by packet.
+while read -r dev; do
+	[ -e "/sys/class/net/$dev" ] && nft "add flowtable inet gateway fast { devices = { \"$dev\" }; }" 2>/dev/null
+done < /etc/gateway/fastpath 2>/dev/null
+exit $rc

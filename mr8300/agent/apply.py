@@ -14,7 +14,7 @@ LOG = logging.getLogger("gateway")
 ETC = services.ETC
 LIB = "/usr/lib/gateway/"
 FIXED = ["/etc/config/network", "/etc/config/system", "/etc/config/sqm", ETC + "firewall.nft", ETC + "firewall-safe.nft",
-         ETC + "addrsets", ETC + "dnsmasq.conf"]
+         ETC + "addrsets", ETC + "fastpath", ETC + "dnsmasq.conf"]
 
 
 def run(cmd, timeout=60, check=False, **kw):
@@ -52,6 +52,7 @@ def build(cfg, ports, offload=True):
         files = {"/etc/config/network": net.network(), "/etc/config/system": net.system(cfg.get("ubntconf")),
                  "/etc/config/sqm": net.sqm(), ETC + "firewall.nft": fw.text(), ETC + "firewall-safe.nft": safe.text()}
         files[ETC + "addrsets"] = fw.ifset_text()
+        files[ETC + "fastpath"] = "".join(n["dev"] + "\n" for n in net.about()) if fw.offload else ""
         files.update(svc.files())
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise ValueError("a part of the configuration is not understood: %r" % exc)

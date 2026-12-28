@@ -553,6 +553,17 @@ class Mr8300(unittest.TestCase):
         # the questions that the ad blocker's table sends to its ports, before UniFi's rules for guests drop them
         self.assertLess(chain.index("dport 5300-5331 ct original proto-dst 53 accept"), chain.index("jump c_INPUT"))
 
+    def test_fast_path_knows_the_networks(self):
+        def path(c):
+            f = apply.build(c, ports())[0]
+            return f[[k for k in f if k.endswith("/fastpath")][0]].split(), "flowtable fast" in f[[k for k in f if k.endswith("/firewall.nft")][0]]
+        c = self.sent(1, 2)
+        devs, there = path(c)
+        self.assertTrue(there and len(devs) > 1 and all(d.startswith(("switch0.", "br-")) for d in devs), devs)
+        # smart queues must see every packet
+        c["udapi"]["qos/ip"] = {"global": {"enabled": True}}
+        self.assertEqual(path(c), ([], False))
+
     def test_page_and_agent_talk(self):
         did = []
 

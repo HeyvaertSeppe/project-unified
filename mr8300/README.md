@@ -120,7 +120,7 @@ What you change about these networks in UniFi has no effect on the router.
 **As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
 5 GHz channels where that is the most. In most of Europe these are 100 to 140, with 27 dBm; 36 to 48 have 23 dBm, and 149 and up only 14. After a start such a channel first has to listen for radar, for one minute or ten.
 The name of the mesh is visible, as a network `vwire-` with a row of letters and digits. UniFi hides it, but a hidden one is only found by asking, which is not allowed on those channels. Nobody can join it without the key, which UniFi made and only your access points have.
-A narrower channel (40 MHz in place of 80) reaches a little further and is half as fast. For a [fast mesh](../eap245/README.md#a-fast-mesh), choose **80 MHz** at the 5 GHz *Channel Width*. *Overview*, **Range** on the page shows what is allowed and has a button for the strongest channel ([more](../eap245/README.md#range)). More power than the law allows is not possible, on purpose.
+A narrower channel (40 MHz in place of 80) reaches a little further and is half as fast. For a [fast mesh](../eap245/README.md#a-fast-mesh), choose **80 MHz** at the 5 GHz *Channel Width*. From 1.0.19 on, an access point on the mesh [measures the channels](../eap245/README.md#the-best-channel-by-itself) and the router takes the fastest. *Overview*, **Range** on the page shows what is allowed and has a button for the strongest channel ([more](../eap245/README.md#range)). More power than the law allows is not possible, on purpose.
 
 **The WiFiman app** and other programs that look for UniFi devices get the answer *Gateway Max*, from 1.0.4 on. Before, WiFiman went by the maker of the MAC address and called it a Belkin router.
 
@@ -288,7 +288,7 @@ From version 1.0.15 on there is a newer driver for the radios in it, beside the 
 - **Over the mesh only the default network works, not the other VLANs.** Update this router to **1.0.17**, and the access point (EAP245, EAP225) to **1.1.7** or newer. Both are needed.
 - **Over the mesh one VLAN does not work, the others do.** Update this router to **1.0.17**. Before that it left out a VLAN whose number is also in the name of the Wi-Fi link, such as VLAN 2 with `phy2-ap1`: devices in that network behind the access point went offline. The access point needs no update for this.
 - **The page shows another channel than UniFi, such as 104 for 100.** At 80 MHz the radio uses 100, 104, 108 and 112 together; the number only says which of the four is the main one. The router can change that by itself, to agree with a neighbour, and
-  it makes no difference in speed. Is it a channel from another group? Then *Use the strongest channel* is on, in *Overview*, **Range**.
+  it makes no difference in speed. Is it a channel from another group? Then an access point on the mesh found it to be faster, or *Use the strongest channel* is on. Both are in *Overview*, **Range**; *Keep the channels of UniFi* ends the first.
 - ***Range* names the country of UniFi, but the figures are those of another one.** The factory stores a region in the radios, and that can go before the country of UniFi. One router here kept to European
   channels and power with *United States* in UniFi. This software does not change that. Use one that was sold in your own country, and set that country in UniFi. What the radios go by: `iw reg get`, by SSH.
 - **A device on the Wi-Fi of the router is slow, while the mesh is fast.** Look at *Overview*, **Wi-Fi devices**: is it on 2.4 GHz? From **1.0.18** on the router asks such devices to come to 5 GHz. [What else helps](../eap245/README.md#a-device-is-slow-on-the-wi-fi).
@@ -298,6 +298,16 @@ From version 1.0.15 on there is a newer driver for the radios in it, beside the 
 - **`REMOTE HOST IDENTIFICATION HAS CHANGED`** with SSH, after you put it in the place of the old gateway: that is right, it is another device on that address. On your computer: `ssh-keygen -R <address>`.
 - **A web browser warns about the certificate of your controller.** The MR8300 does not check that certificate when the controller has a private address (10.x, 172.16 to 31, 192.168.x), because it is one that the controller made
   itself. Read the settings only in a network that you trust.
+
+### The internet is slower than the mesh
+
+An access point does 400 Mbps to the router, but only 200 to the internet?
+
+1. **Test the router itself:** its page, *Speed test*. Is that slow too? Then it is the line, the modem or step 2, and not the Wi-Fi.
+2. **Turn *Smart Queues* off** in UniFi: *Settings, Internet*, your connection. For it the processor has to handle every packet by itself, without the fast path. On a fast line that can cost a lot of speed. Test with it on and off, and keep what you like best.
+3. **Update to 1.0.19.** Before that, only traffic from the cable ports took the fast path in both directions. What came in over Wi-Fi or the mesh went past all the firewall rules packet by packet.
+4. **Give the mesh a radio of its own**, and let it find the best channel: [the most speed for the mesh](../eap245/README.md#the-most-speed-for-the-mesh).
+5. Test with a computer as well. The small processor of an access point has to receive the whole test itself, besides the mesh.
 
 ## How it was made
 
