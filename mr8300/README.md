@@ -307,7 +307,7 @@ An access point does 400 Mbps to the router, but only 200 to the internet?
 2. **Turn *Smart Queues* off** in UniFi: *Settings, Internet*, your connection. For it the processor has to handle every packet by itself, without the fast path. On a fast line that can cost a lot of speed. Test with it on and off, and keep what you like best.
 3. **Update to 1.0.20.** Before that, one of the four processor cores did everything between the internet and the Wi-Fi, so the two together were half as fast as each alone. Now the work is spread over all four. Before 1.0.19 what came in over Wi-Fi or the mesh also did not take the fast path.
 4. **Give the mesh a radio of its own**, and let it find the best channel: [the most speed for the mesh](../eap245/README.md#the-most-speed-for-the-mesh).
-5. **Look at *Busiest core*** below the result on the access point (from 1.1.13). It says how busy the access point and the router were. The one that is at 93% or more is the limit.
+5. **Look at *Busiest core*** below the result on the access point (from 1.1.13). It says how busy the access point and the router were. The one that is at 93% or more is the limit. Is that the access point? Update it to 1.1.14, which leaves more of its only core for the data.
 6. Test with a computer as well, on a cable. The small processor of an access point has to receive the whole test itself, besides the mesh.
 
 ## How it was made
