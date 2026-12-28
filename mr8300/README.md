@@ -310,6 +310,7 @@ An access point does 400 Mbps to the router, but only 200 to the internet?
 4. **Give the mesh a radio of its own**, and let it find the best channel: [the most speed for the mesh](../eap245/README.md#the-most-speed-for-the-mesh).
 5. **Look at *Busiest core*** below the result on the access point (from 1.1.13). It says how busy the access point and the router were. The one that is at 93% or more is the limit. Is that the access point? Update it to 1.1.14, which leaves more of its only core for the data.
 6. Test with a computer as well, on a cable. The small processor of an access point has to receive the whole test itself, besides the mesh.
+7. Is no core busy, and is it still slow? [This measurement](measure/README.md) shows where packets get lost or wait.
 
 ## How it was made
 
