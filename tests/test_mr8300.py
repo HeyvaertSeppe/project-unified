@@ -578,18 +578,12 @@ class Mr8300(unittest.TestCase):
             for n in irqs:
                 put("/proc/irq/%d/smp_affinity" % n, "f")
             put("/sys/bus/cpu/devices/cpu3/online", "1")
-            def dev(name, queues, radio=None):
+            for dev, queues in ("eth0", 4), ("wan", 1), ("wlan1", 1):
                 for q in range(queues):
-                    put("/sys/class/net/%s/queues/rx-%d/rps_cpus" % (name, q), "1")
-                if radio:
-                    os.makedirs(d + radio, exist_ok=True)
-                    os.symlink(d + radio, d + "/sys/class/net/%s/phy80211" % name)
-            low, high = "/sys/devices/platform/soc@0/a800000.wifi/ieee80211/phy1", "/sys/devices/platform/soc@0/40000000.pcie/pci0000:00/0000:01:00.0/ieee80211/phy2"
-            dev("eth0", 4)
-            dev("wan", 1)
-            dev("wlan1", 1, low)
-            put("/sys/class/net/eth0/threaded", "1")
-            put("/proc/sys/net/core/netdev_max_backlog", "1000")
+                    put("/sys/class/net/%s/queues/rx-%d/rps_cpus" % (dev, q), "1")
+            put("/sys/class/net/wlan1/phy80211/index", "1")
+            put("/sys/class/net/eth0/threaded", "0")
+            put("/proc/sys/net/core/netdev_max_backlog", "4000")
             script = os.path.join(HERE, "../mr8300/files/usr/lib/gateway/cores.sh")
             env = dict(os.environ, CORES_ROOT=d)
             read = lambda name: open(d + name).read().strip()
@@ -601,20 +595,11 @@ class Mr8300(unittest.TestCase):
                 r = subprocess.run(["sh", script] + how, env=dict(env, **more), capture_output=True, text=True)
                 self.assertEqual((r.returncode, r.stdout + r.stderr), (0, ""))
                 self.assertEqual({n: read("/proc/irq/%d/smp_affinity" % n) for n in irqs},
-                                 {30: "2", 31: "8", 32: "1", 33: "8", 34: "2", 35: "8", 36: "1", 37: "8", 50: "1", 51: "4", 60: "f", 61: "f"})
-                self.assertEqual([read("/sys/class/net/eth0/queues/rx-%d/rps_cpus" % q) for q in range(4)], ["7"] * 4)
-                self.assertEqual((read("/sys/class/net/wlan1/queues/rx-0/rps_cpus"), read("/sys/class/net/wan/queues/rx-0/rps_cpus")), ("7", "1"))
-                # out of the ethernet's memory at once, not by a program that waits for its turn
-                self.assertEqual((read("/sys/class/net/eth0/threaded"), read("/proc/sys/net/core/netdev_max_backlog")), ("0", "4000"))
-            # an access point on the mesh: the core of its radio does not route
-            for name, radio, way, second in ("phy1-ap4.sta1", low, "3", "1"), ("phy2-ap1.sta1", high, "2", "2"):
-                dev(name, 1, radio)
-                subprocess.run(["sh", script], env=dict(env, HOTPLUG_TYPE="net", ACTION="add", INTERFACE=name), check=True)
-                self.assertEqual({read("/sys/class/net/%s/queues/rx-0/rps_cpus" % i) for i in ("eth0", "wlan1", name)}, {way})
-                self.assertEqual([read("/proc/irq/%d/smp_affinity" % n) for n in (30, 32, 34, 36, 31, 37)], ["2", second, "2", second, "8", "8"])
-            shutil.rmtree(d + "/sys/class/net/phy1-ap4.sta1")
-            subprocess.run(["sh", script, "1"], env=env, check=True)
-            self.assertEqual((read("/sys/class/net/eth0/queues/rx-3/rps_cpus"), read("/proc/irq/36/smp_affinity")), ("6", "4"))
+                                 {30: "2", 31: "2", 32: "8", 33: "8", 34: "2", 35: "2", 36: "8", 37: "8", 50: "1", 51: "4", 60: "f", 61: "f"})
+                self.assertEqual([read("/sys/class/net/eth0/queues/rx-%d/rps_cpus" % q) for q in range(4)], ["8", "2", "8", "2"])
+                self.assertEqual((read("/sys/class/net/wlan1/queues/rx-0/rps_cpus"), read("/sys/class/net/wan/queues/rx-0/rps_cpus")), ("a", "1"))
+                # what version 1.0.22 changed is put back, for an update does not restart the router
+                self.assertEqual((read("/sys/class/net/eth0/threaded"), read("/proc/sys/net/core/netdev_max_backlog")), ("1", "1000"))
             for link in "/usr/libexec/platform/packet-steering.sh", "/etc/hotplug.d/net/30-cores":
                 self.assertEqual(os.readlink(d + link), "/usr/lib/gateway/cores.sh")
         self.assertIn("cores.sh setup", open(os.path.join(HERE, "../mr8300/files/etc/init.d/gateway")).read())

@@ -112,7 +112,7 @@ Does not work: DFS events, the debug terminal, WPA3 Enterprise.
 1. In UniFi, *Settings, WiFi*: **Wireless Meshing** on.
 2. The access point that has the **cable** is the parent: *UniFi Devices*, that access point, *Settings*, **Mesh Parent** on. Did you adopt it with version 1.1.2 or older? Then turn *Mesh Parent* off, *Apply Changes*, turn it on,
    *Apply Changes*, once: UniFi only then writes it down.
-3. Wait some ten minutes with both access points on, within reach of each other. UniFi only offers a parent that has *heard* the other one. With clients on its Wi-Fi an access point listens one channel at a time, which takes longer.
+3. Wait some ten minutes with both access points on, within reach of each other. UniFi only offers a parent that has *heard* the other one. With clients on its Wi-Fi an access point listens one channel at a time, which takes longer, and not while the Wi-Fi is busy.
 4. Which parent? *Overview* on the page of the access point without a cable, at **Connect to**: all parents it hears, by name, and yours has *Your router* in front. Or choose it in UniFi: that access point, *Settings*. The page goes first.
 
 **On its own** (*Automatic*) it does as UniFi's access points do: they all put their name, their model and "this is a mesh" in what they broadcast, also when the mesh is hidden, and it goes by that. A
@@ -150,6 +150,7 @@ An MR8300 offers its mesh on two radios: one for the channels 36 to 64, and one 
 - It also makes the channel 80 MHz wide, when UniFi has it narrower.
 - The two talk to each other with the key of the mesh, which only your own devices have. Nobody else can change the channel this way.
 - Channels 116 to 128 are left out: in Europe a radio must listen there for ten minutes first.
+- **A channel has a reason instead of a speed?** That is what went wrong there, after a second try. Up to 1.1.16 it only said *Failed*, and that also happened to good channels: the access point could go to the other radio in the middle of a measurement.
 - Does the kept channel fall away later, three times in an hour? Then it goes to the other radio by itself, and tries again after six hours.
 - Do you want the channels of UniFi? On the page of the **router**: *Overview*, **Range**, **Keep the channels of UniFi**.
 - With an older router it compares the two channels of that moment. Before 1.1.12 this search could fail in Europe: it also asked for channel 144, which is not allowed there, and the radio then refused the whole search.
@@ -171,16 +172,20 @@ And update an MR8300 to 1.0.17: before that, a VLAN could stay away, and before 
 
 The speed test on the access point itself shows less than the mesh can do, because its small processor has to make all the traffic (the page says so when that is the limit, and shows how busy the router was too). A computer on the cable behind it gives the true figure.
 
-**Use 1.1.16 or newer for the most speed**, and 1.0.22 or newer on a Linksys MR8300. These access points have one processor core, which moves the data and does everything else. Older versions looked at the mesh with some 30 small programs every second, and sent a full report to UniFi every second while its page or app was open. Now it only looks at the link itself every second, the rest every half a minute or when something changes, and the reports take at most a tenth of the time. When the mesh falls away port 1 still takes over just as fast. For a test, close the UniFi page and app all the same.
+**Use 1.1.17 or newer for the most speed**, and 1.0.23 or newer on a Linksys MR8300. These access points have one processor core, which moves the data and does everything else. Older versions looked at the mesh with some 30 small programs every second, and sent a full report to UniFi every second while its page or app was open. Now it only looks at the link itself every second, the rest every half a minute or when something changes, and the reports take at most a tenth of the time. When the mesh falls away port 1 still takes over just as fast. For a test, close the UniFi page and app all the same.
 
 From 1.1.15 on each packet itself costs less too:
 
 - **No double check.** The Wi-Fi chip already proves that a frame arrived unchanged. For networks with a VLAN Linux added up every byte once more; now it does not.
 - **The tags of the VLANs** are put right by the Wi-Fi driver, and no longer by rules that every packet had to pass.
 - **[Fewer confirmations](fewer-acks/README.md).** During a fast download your computer sends thousands of small confirmations a second. Those that a later one makes needless are left out.
-- **In groups** (from 1.1.16). The Wi-Fi driver passes on the packets of one round together, not one by one.
 
-**Lost packets** (from 1.1.16). A packet that gets lost in the air for good hardly slows a test to your router, but a download from the internet goes slower for a while after it. So the Wi-Fi now tries a packet up to 50 times, [as Google does in its own routers with these chips](https://chromium.googlesource.com/chromiumos/third_party/kernel/+/11ef3e43726e9e33957badd1fe12b325a8a29919). The speed test says how many got lost and where, and the choice of the best channel counts them.
+**Lost packets.** A packet that gets lost in the air for good hardly slows a test to your router, but a download from the internet goes slower for a while after it. The speed test says how many got lost and where, and the choice of the best channel counts them. Two causes are gone since 1.1.17 (MR8300: 1.0.23):
+
+- **Listening elsewhere.** UniFi wants to know which access points hear each other, so each one listens on another channel for a tenth of a second, once a minute, and every ten seconds in the first minutes after a start or an update. Whatever the other side sent meanwhile was lost. Now it does so only while next to nothing goes through that radio.
+- **1.1.16 and 1.0.22 were slower.** They had a changed Wi-Fi driver and another division of the work over the router's cores, which cost the processors more than it gained. Both are gone again.
+
+After an update, wait about five minutes before you test: the router then also reads its lists and settings again.
 
 A speed test always fills something, so this processor can still show 100 %. What counts is how many Mbps it does by then.
 
@@ -195,6 +200,7 @@ A speed test always fills something, so this processor can still show 100 %. Wha
 - An access point that is connected to a mesh follows the channel of the other side. Change it there.
 - The country is the one that is set in UniFi, so set the one where the access point is. More than the law of that country allows is not possible, on purpose. Some devices keep the region that the factory stored in them; then the figures are
   those of that region, whatever UniFi says ([more](../mr8300/README.md#problems)).
+- **23 dBm here and 26 on the router, on the same channel?** On channels with radar (52 to 140) the software of the router tells everything that is connected to stay 3 dB under the limit ([hostapd](https://w1.fi/cgit/hostap/tree/src/ap/beacon.c), as a precaution for devices that do not control their power). In most of Europe those 3 dB are already off in [the limits that Linux has](https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/tree/db.txt), so they were taken off twice. From 1.0.23 on the router says 0 there, and both send what the law allows. Elsewhere, as in the United States, it stays as it was.
 - *At best* is the most on any channel, not what it sends now. In the United States that is 30 dBm, but only on channels 149 to 165.
 - *Allowed* and *At best* show figures of another country (in Europe 30 dBm at best), after *Use TP-Link's radio data* or a change of the Wi-Fi driver? The radio then followed the rules of the United States. Update to 1.1.11 (MR8300: 1.0.18); the restart after the update puts it right.
 - 100 and 104 are the same at 80 MHz: the radio uses 100 to 112 together, and the number says which one is the main channel.

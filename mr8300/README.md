@@ -114,7 +114,7 @@ What you change about these networks in UniFi has no effect on the router.
 1. In UniFi, *Settings, WiFi*: **Wireless Meshing** on.
 2. That is enough for the router: from 1.0.8 on it offers its mesh then, whatever *Mesh Parent* says. *Overview* on its page shows it under *Radios*, with the access points that are connected.
    To have UniFi offer it in the list of step 4: *UniFi Devices*, **Access Point XG**, *Settings*, **Mesh Parent** on. Is it on already? Then turn it off, *Apply Changes*, turn it on, *Apply Changes*, once: UniFi can show it as on without ever having written it down.
-3. Wait some ten minutes. UniFi only offers a parent that has *heard* the other access point, so the Access Point XG listens around by itself. With clients on its Wi-Fi it does that one channel at a time, which takes longer.
+3. Wait some ten minutes. UniFi only offers a parent that has *heard* the other access point, so the Access Point XG listens around by itself. With clients on its Wi-Fi it does that one channel at a time, which takes longer, and not while the Wi-Fi is busy.
 4. Click the other access point, *Settings*, and choose the Access Point XG as its uplink. Without a choice it picks a parent itself.
 
 **As far as possible:** in UniFi, Access Point XG, *Settings*, put *Transmit Power* on **High** or **Auto** for each radio, and *Channel* on **Auto**. The router then sends as strong as the law of your country allows, and on *Auto* it takes the
@@ -158,7 +158,7 @@ By SSH (`ssh root@<address>`, same password): `unifi status`, `gateway status`, 
 From 1.0.8 on, on the page of the router: **Ad blocking**. It is off until you switch it on, and UniFi has nothing to do with it.
 
 1. Switch on the **networks** where you want no ads. The router then fetches the lists by itself, within a minute.
-2. Is something blocked that you need? *What was asked lately* shows it: press **Allow** beside it.
+2. Is something blocked that you need? *What was asked lately* shows it: press **Allow** beside it. It can also show only what was let through, and only one device.
 
 Everything is on that one page:
 
@@ -171,7 +171,7 @@ There from the start are the [AdGuard DNS filter](https://github.com/AdguardTeam
 makers. The Prime Video list has its version in its name; the router asks GitHub if there is a newer one, and changes to that.
 It reads rules for AdGuard Home (with exceptions, `*` and regular expressions), hosts files, and plain lists of names.
 
-- **What it cannot do:** it blocks names, not parts of a page or a video. Ads from the same address as the video stay: YouTube, for example. The Prime Video list is an experiment of its maker, for America, and takes out few ads or none.
+- **What it cannot do:** it blocks names, not parts of a page or a video. Ads from the same address as the video stay, as on YouTube and in [Prime Video](#the-ads-in-prime-video).
 - **Prime Video must keep playing** is on from the start: what Prime Video needs to start an episode (`atv-ps-eu.amazon.com` in Europe) and to get the video is never blocked, whatever a list says. Your own rules still go before it.
   To block only later in the video is not possible: the video comes in pieces, from the same servers, all the time.
 - **Devices with their own DNS server**, such as many televisions, are caught as well, unless you switch that off. A device with a VPN, iCloud Private Relay or encrypted DNS goes around it; the list *HaGeZi: no DNS around it* closes most of those ways.
@@ -179,7 +179,20 @@ It reads rules for AdGuard Home (with exceptions, `*` and regular expressions), 
 - What was asked is only kept in memory, and does not leave the router.
 
 > Tested on a virtual MR8300 with the real lists: on and off for each network, a guest network too, a list for one network only, devices with another DNS server, own rules, a server that is away, and the ad blocker crashing or
-> hanging. It took 17 MB of memory. Real televisions, and Prime Video itself, have not been tried.
+> hanging. It took 17 MB of memory. On a real TV box of a Belgian provider Prime Video plays with it, and its ads stay.
+
+### The ads in Prime Video
+
+The router blocks the ad servers that the app asks for (names such as `ters-sgai1.eu-central-1.aiv-delivery.net`), and the ads come all the same. Amazon sends them [through the same servers as the episode](https://www.ghostery.com/blog/how-to-block-ads-on-amazon-prime),
+and a router only sees names, not what is in the video. [Other makers of lists](https://github.com/darthvader666uk/blocklists) count 0 percent for Prime Video too. The maker of the Prime Video list, an experiment for America, [writes](https://github.com/ajstrick81/Prime-Video-Filtering)
+that the harder you block, the more ads the app shows.
+
+What you can try, in this order:
+
+1. Switch the list **Prime Video filtering** off for a day. Are the breaks shorter? Then leave it off.
+2. At *What was asked lately*, choose *Only what was let through*, and type the name of the TV box. Play an episode, and look which names come up when an ad starts. Press **Block** for one of them, and start the episode again. Does nothing play any more? Press **Allow**.
+   Is there no new name when an ad starts? Then it came with the video, and no router can take it out.
+3. Amazon has an option [without ads](https://advertising.amazon.com/library/news/prime-video-advertising-2026), for a fee. That is the only sure way.
 
 ## What to expect
 
@@ -306,7 +319,7 @@ An access point does 400 Mbps to the router, but only 200 to the internet?
 
 1. **Test the router itself:** its page, *Speed test*. Is that slow too? Then it is the line, the modem or step 2, and not the Wi-Fi.
 2. **Turn *Smart Queues* off** in UniFi: *Settings, Internet*, your connection. For it the processor has to handle every packet by itself, without the fast path. On a fast line that can cost a lot of speed. Test with it on and off, and keep what you like best.
-3. **Update the router to 1.0.22 and the access point to 1.1.16.** The Wi-Fi of both then tries a packet more often before it is lost; after a lost packet a download from far away is slower for a while. And one core of the router does nothing but take in what the cable brings. Before 1.0.20, one of the four processor cores did everything between the internet and the Wi-Fi, so the two together were half as fast as each alone. Now the work is spread over all four. Before 1.0.19 what came in over Wi-Fi or the mesh also did not take the fast path.
+3. **Update the router to 1.0.23 and the access point to 1.1.17**, and wait five minutes. Before that, the router left the channel of the mesh for a tenth of a second now and then, to hear other access points, and what was on its way got lost; after a lost packet a download from far away is slower for a while. 1.0.22 and 1.1.16 were also slower by themselves ([why](../eap245/README.md#the-most-speed-for-the-mesh)). Before 1.0.20, one of the four processor cores did everything between the internet and the Wi-Fi, so the two together were half as fast as each alone. Now the work is spread over all four. Before 1.0.19 what came in over Wi-Fi or the mesh also did not take the fast path.
 4. **Give the mesh a radio of its own**, and let it find the best channel: [the most speed for the mesh](../eap245/README.md#the-most-speed-for-the-mesh).
 5. **Look at *Busiest core*** below the result on the access point (from 1.1.13). It says how busy the access point and the router were. The one that is at 93% or more is the limit. Is that the access point? Update it. Below that it says how many packets got lost on the way, and where (with the router on 1.0.22 and the access point on 1.1.16).
 6. Test with a computer as well, on a cable. The small processor of an access point has to receive the whole test itself, besides the mesh.

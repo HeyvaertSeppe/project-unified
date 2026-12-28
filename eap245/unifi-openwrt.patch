@@ -269,8 +269,53 @@ index 3bb5462..209d101 100644
  // lanAddr: the first IPv4 address of an interface and its subnet, read each
  // time (a DHCP lease can come late or change). Without one, the address the
  // daemon read at its start.
+diff --git a/cmd/uow/listen_test.go b/cmd/uow/listen_test.go
+new file mode 100644
+index 0000000..fa36008
+--- /dev/null
++++ b/cmd/uow/listen_test.go
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package main
++
++import (
++	"testing"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
++)
++
++// Only radios with clients take steps, and one with an access point on the mesh only while next to nothing goes through it.
++func TestScanJobs(t *testing.T) {
++	one := []openwrt.Station{{MAC: "02:00:00:00:00:01"}}
++	s := &openwrt.Snapshot{Radios: []openwrt.Radio{
++		{Band: "ng", VAPs: []openwrt.Radio{{Iface: "phy0-ap0", Mode: "Master", SSID: "home", Stations: one}, {Iface: "phy0-ap1", Mode: "Master", SSID: "guest"}}},
++		{Band: "na", VAPs: []openwrt.Radio{{Iface: "phy1-ap0", Mode: "Master", SSID: "home"}, {Iface: "phy1-ap4", Mode: "Master", SSID: "vwire-15c166effbd5e5b0", Stations: one}}},
++		{Band: "na", VAPs: []openwrt.Radio{{Iface: "phy2-ap0", Mode: "Master", SSID: "home"}, {Iface: "phy2-ap4", Mode: "Master", SSID: "vwire-15c166effbd5e5b0"}}},
++		{Band: "na", VAPs: []openwrt.Radio{{Iface: "phy3-ap0", Mode: "Master", SSID: "home", Stations: one}, {Iface: "phy3-sta0", Mode: "Client"}}},
++	}}
++	got := scanJobs(s)
++	if len(got) != 2 || got[0] != (scanJob{"phy0-ap0", "ng", quietClient}) || got[1] != (scanJob{"phy1-ap0", "na", quietMesh}) || quietMesh >= quietClient {
++		t.Fatalf("%+v", got)
++	}
++}
++
++// The quick steps are for the first minutes only, also when a radio is too busy to hear all channels.
++func TestScanPace(t *testing.T) {
++	now := time.Now()
++	for _, c := range []struct {
++		round bool
++		begun time.Time
++		want  time.Duration
++	}{{false, time.Time{}, stepFirst}, {false, now.Add(-time.Minute), stepFirst}, {false, now.Add(-firstRound), stepEvery}, {true, now.Add(-time.Minute), stepEvery}} {
++		if got := (&scanner{round: c.round, begun: c.begun}).pace(now); got != c.want {
++			t.Errorf("%+v: %s", c, got)
++		}
++	}
++}
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index 48a25e6..ed73f11 100644
+index 48a25e6..e8ae9dc 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -10,7 +10,8 @@
@@ -727,7 +772,7 @@ index 48a25e6..ed73f11 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -934,9 +1116,14 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -934,9 +1116,15 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  		return translate.Result{}, fmt.Errorf("reading the AP's uci: %w", err)
  	}
  	f := ap.Features()
@@ -739,10 +784,11 @@ index 48a25e6..ed73f11 100644
 +	f.StrongAlways = !bridgeMode && strongAlways(ap)
 +	f.Strongest = func(sec, country, ht string) int { return strongest(ap, sec, country, ht, f.StrongAlways) }
 +	f.MeshChannel, f.Without = meshWishes(ap)
++	f.Lowered = ap.Lowered
  	f.APAddr = apHost
  	f.UplinkPort = uplinkPort
  	f.Force11k = force11k
-@@ -977,6 +1164,13 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
+@@ -977,6 +1165,13 @@ func runAction(ap *openwrt.Client, x *device.Session, a string) {
  		return
  	}
  	switch a {
@@ -756,7 +802,7 @@ index 48a25e6..ed73f11 100644
  	case "scan", "spectrum-scan":
  		log.Printf("SCAN: %s requested by the controller (radios leave their channel for a few seconds)", a)
  		scans.start(ap, true, a == "spectrum-scan")
-@@ -1160,6 +1354,14 @@ func syncSteering(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1160,6 +1355,14 @@ func syncSteering(ap *openwrt.Client, cfgPath string, apply bool) {
  		log.Printf("BANDSTEERING (log-only): mode %q on %v", st.Mode, ssids)
  		return
  	}
@@ -771,7 +817,7 @@ index 48a25e6..ed73f11 100644
  	if err := ap.SetBandSteering(st.Mode, ssids); err != nil {
  		log.Printf("BANDSTEERING FAILED: %v", err)
  		return
-@@ -1290,8 +1492,12 @@ func shapeReconcile(ap *openwrt.Client, s *openwrt.Snapshot) {
+@@ -1290,8 +1493,12 @@ func shapeReconcile(ap *openwrt.Client, s *openwrt.Snapshot) {
  	}
  }
  
@@ -786,7 +832,7 @@ index 48a25e6..ed73f11 100644
  
  // syncMesh gives the AP-side watcher the site's mesh SSID/PSK (system_cfg
  // mesh.essid + the vwire VAP's aaa.N.wpa.psk) and the 5 GHz radio.
-@@ -1310,6 +1516,17 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1310,6 +1517,17 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			psk = cfg[strings.TrimSuffix(k, "ssid")+"wpa.psk"]
  		}
  	}
@@ -804,7 +850,7 @@ index 48a25e6..ed73f11 100644
  	radio := ""
  	if out, err := ap.Run("uci show wireless"); err == nil {
  		u := translate.ParseUCI(string(out))
-@@ -1324,7 +1541,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1324,7 +1542,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  	on := meshUplink && cfg["mesh.status"] == "enabled" && ssid != "" && psk != "" && radio != ""
  	// Mesh Parent in the UniFi (device mesh_uplink_1/2 -> mesh.serial1/2)
  	accept := openwrt.MeshAccept(cfg["mesh.serial1"], cfg["mesh.serial2"])
@@ -813,7 +859,7 @@ index 48a25e6..ed73f11 100644
  		log.Printf("MESH FAILED: %v", err)
  		return
  	}
-@@ -1333,7 +1550,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1333,7 +1551,7 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
  		}
@@ -822,7 +868,7 @@ index 48a25e6..ed73f11 100644
  	}
  }
  
-@@ -1496,17 +1713,34 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
+@@ -1496,17 +1714,34 @@ var syslogLevel = map[string]int{"emerg": 0, "alert": 1, "crit": 2, "err": 3, "w
  
  // Status LED (UniFi AP behaviour, docs/internals.md).
  var (
@@ -860,7 +906,7 @@ index 48a25e6..ed73f11 100644
  		s := openwrt.LEDWhite
  		s.Blink = openwrt.Flash
  		return s
-@@ -1540,6 +1774,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1540,6 +1775,13 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  	return s
  }
  
@@ -874,7 +920,7 @@ index 48a25e6..ed73f11 100644
  // ledIdle: -led-idle; ledRainbow: the running idle effect.
  var (
  	ledIdle    string
-@@ -1692,3 +1933,30 @@ func roamAssist(ap *openwrt.Client, s *openwrt.Snapshot) {
+@@ -1692,3 +1934,30 @@ func roamAssist(ap *openwrt.Client, s *openwrt.Snapshot) {
  		}
  	}
  }
@@ -1093,34 +1139,49 @@ index 0000000..7f2cc9f
 +	}
 +}
 diff --git a/cmd/uow/scan.go b/cmd/uow/scan.go
-index c557b6b..f87ae3d 100644
+index c557b6b..efddda4 100644
 --- a/cmd/uow/scan.go
 +++ b/cmd/uow/scan.go
-@@ -14,9 +14,16 @@ import (
+@@ -4,6 +4,7 @@ package main
+ 
+ import (
+ 	"log"
++	"slices"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -14,9 +15,22 @@ import (
  // RF scan and neighbour list (docs/internals.md). The UniFi's "scan" and
  // "spectrum-scan" commands scan every radio; in between, a background scan
  // every 15 minutes refreshes the neighbour list, only on radios with no
 -// clients and no mesh uplink.
 +// clients and no mesh uplink. The other radios listen on one channel at a
-+// time, a minute apart (ten seconds in the first round): without it the UniFi
-+// never offers a busy AP as Mesh Parent, for that takes having heard the other
-+// AP within the last hour.
++// time, a minute apart (ten seconds at first): without it the UniFi never
++// offers a busy AP as Mesh Parent, for that takes having heard the other AP
++// within the last hour. A radio is deaf to its own channel meanwhile, for 0.05
++// to 0.15 s, and what is sent to it is lost: 64 packets of an access point on
++// the mesh at a time, which slows down a download through it for seconds. So
++// they listen only while hardly anything goes through them.
  
 -const bgScanEvery = 15 * time.Minute
 +const (
 +	bgScanEvery = 15 * time.Minute
 +	stepEvery   = time.Minute
 +	stepFirst   = 10 * time.Second
++	firstRound  = 10 * time.Minute // at most: a radio that is busy never gets through
++	quietClient = 250_000          // bytes per second: 2 Mbps
++	quietMesh   = 25_000           // everything behind another access point depends on this one
 +)
  
  type scanner struct {
  	mu       sync.Mutex
-@@ -27,9 +34,26 @@ type scanner struct {
+@@ -27,9 +41,27 @@ type scanner struct {
  	snap     *openwrt.Snapshot // last AP reading (from the inform)
  	lastRRM  time.Time
  	rrmErr   string
 +	step     map[string]int // by interface: the channel that is next
 +	round    bool           // every channel was listened to once
++	begun    time.Time      // the first step
 +	lastStep time.Time
 +	heard    chan struct{} // a UniFi AP was heard: the main loop reports it now
  }
@@ -1143,7 +1204,7 @@ index c557b6b..f87ae3d 100644
  
  // start scans in the background; force = asked for by the controller (all
  // radios, clients or not).
-@@ -63,6 +87,7 @@ func (sc *scanner) start(ap *openwrt.Client, force, spectrum bool) {
+@@ -63,6 +95,7 @@ func (sc *scanner) start(ap *openwrt.Client, force, spectrum bool) {
  				sc.mu.Unlock()
  				log.Printf("scan (spare radio %s): %d networks, %d + %d spectrum rows in %s", openwrt.ScanIface, len(bss),
  					len(res["ng"].Spectrum), len(res["na"].Spectrum), time.Since(t0).Round(100*time.Millisecond))
@@ -1151,7 +1212,7 @@ index c557b6b..f87ae3d 100644
  				return
  			}
  			log.Printf("scan on the spare radio failed (%v, %d networks): using the AP radios", err, len(bss))
-@@ -100,13 +125,15 @@ func (sc *scanner) start(ap *openwrt.Client, force, spectrum bool) {
+@@ -100,13 +133,15 @@ func (sc *scanner) start(ap *openwrt.Client, force, spectrum bool) {
  			}
  			res := openwrt.ScanResult{Band: r.Band, Time: time.Now(), BSS: bss, Spectrum: openwrt.Spectrum(sv, r.Band)}
  			sc.mu.Lock()
@@ -1170,15 +1231,11 @@ index c557b6b..f87ae3d 100644
  			}
  		}
  	}()
-@@ -117,7 +144,15 @@ func (sc *scanner) background(ap *openwrt.Client) {
+@@ -117,7 +152,11 @@ func (sc *scanner) background(ap *openwrt.Client) {
  	sc.mu.Lock()
  	due := !sc.running && time.Since(sc.lastBG) >= bgScanEvery
  	rrmDue := !sc.running && time.Since(sc.lastRRM) >= 5*time.Minute
-+	every := stepEvery
-+	if !sc.round {
-+		every = stepFirst
-+	}
-+	stepDue := !sc.running && !due && sc.snap != nil && time.Since(sc.lastStep) >= every
++	stepDue := !sc.running && !due && sc.snap != nil && time.Since(sc.lastStep) >= sc.pace(time.Now())
  	sc.mu.Unlock()
 +	if stepDue {
 +		sc.listen(ap)
@@ -1186,10 +1243,49 @@ index c557b6b..f87ae3d 100644
  	if due {
  		sc.start(ap, false, false)
  	} else if rrmDue {
-@@ -125,6 +160,61 @@ func (sc *scanner) background(ap *openwrt.Client) {
+@@ -125,6 +164,99 @@ func (sc *scanner) background(ap *openwrt.Client) {
  	}
  }
  
++// pace: how long from one step to the next.
++func (sc *scanner) pace(now time.Time) time.Duration {
++	if !sc.round && (sc.begun.IsZero() || now.Sub(sc.begun) < firstRound) {
++		return stepFirst
++	}
++	return stepEvery
++}
++
++// scanJob is a radio that has clients.
++type scanJob struct {
++	iface, band string
++	quiet       int64 // it may leave its channel while less than this goes through it, in bytes per second
++}
++
++func scanJobs(s *openwrt.Snapshot) (jobs []scanJob) {
++	for _, r := range s.Radios {
++		j, busy := scanJob{band: r.Band, quiet: quietClient}, false
++		for _, v := range r.VAPs {
++			if v.Mode == "Client" {
++				j.iface, busy = "", false // mesh uplink on this radio
++				break
++			}
++			if j.iface == "" && v.Mode == "Master" {
++				j.iface = v.Iface
++			}
++			if len(v.Stations) > 0 {
++				busy = true
++				if strings.HasPrefix(v.SSID, "vwire-") {
++					j.quiet = quietMesh
++				}
++			}
++		}
++		if j.iface != "" && busy {
++			jobs = append(jobs, j)
++		}
++	}
++	return
++}
++
 +// listen takes one more channel on every radio that has clients.
 +func (sc *scanner) listen(ap *openwrt.Client) {
 +	sc.mu.Lock()
@@ -1198,30 +1294,29 @@ index c557b6b..f87ae3d 100644
 +	if sc.step == nil {
 +		sc.step = map[string]int{}
 +	}
-+	type job struct{ iface, band string }
-+	var jobs []job
-+	for _, r := range sc.snap.Radios {
-+		iface, busy := "", false
-+		for _, v := range r.VAPs {
-+			if v.Mode == "Client" {
-+				iface, busy = "", false // mesh uplink on this radio
-+				break
-+			}
-+			if iface == "" && v.Mode == "Master" {
-+				iface = v.Iface
-+			}
-+			busy = busy || len(v.Stations) > 0
-+		}
-+		if iface != "" && busy {
-+			jobs = append(jobs, job{iface, r.Band})
-+		}
-+	}
++	jobs := scanJobs(sc.snap)
 +	if len(jobs) == 0 {
 +		return
 +	}
-+	sc.running = true
++	if sc.begun.IsZero() {
++		sc.begun = sc.lastStep
++	}
 +	go func() {
-+		round := true
++		var ifaces []string
++		for _, j := range jobs {
++			ifaces = append(ifaces, j.iface)
++		}
++		now, err := ap.Traffic(ifaces)
++		all := len(jobs)
++		jobs = slices.DeleteFunc(jobs, func(j scanJob) bool { return err != nil || now[j.iface] >= j.quiet })
++		sc.mu.Lock()
++		if sc.running || len(jobs) == 0 { // the UniFi asked for a scan meanwhile, or all are in use
++			sc.mu.Unlock()
++			return
++		}
++		sc.running = true
++		sc.mu.Unlock()
++		round := len(jobs) == all
 +		for _, j := range jobs {
 +			sc.mu.Lock()
 +			n := sc.step[j.iface]
@@ -3533,10 +3628,10 @@ index 0eb446d..d9f2daf 100644
 +}
 diff --git a/internal/openwrt/mark.go b/internal/openwrt/mark.go
 new file mode 100644
-index 0000000..349dd41
+index 0000000..55e439f
 --- /dev/null
 +++ b/internal/openwrt/mark.go
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,314 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -3779,9 +3874,52 @@ index 0000000..349dd41
 +	return res, err
 +}
 +
++// Traffic: how many bytes per second go through the radio of each of these
++// interfaces now, in both directions. All networks of that radio count, and the
++// interfaces of access points on the mesh (phy1-ap4.sta1). It takes a second.
++func (cl *Client) Traffic(ifaces []string) (map[string]int64, error) {
++	out, err := cl.Run(`look() {
++	for d in /sys/class/net/*/phy80211; do
++		i=${d%/phy80211}
++		read -r p < $d/name && read -r r < $i/statistics/rx_bytes && read -r t < $i/statistics/tx_bytes && echo "$p ${i##*/} $r $t"
++	done 2>/dev/null
++}
++look; sleep 1; echo @@; look`)
++	if err != nil {
++		return nil, fmt.Errorf("traffic: %v (%s)", err, firstLine(string(out)))
++	}
++	return traffic(string(out), ifaces), nil
++}
++
++func traffic(out string, ifaces []string) map[string]int64 {
++	was, sum, phy := map[string]int64{}, map[string]int64{}, map[string]string{}
++	before, after, _ := strings.Cut(out, "@@")
++	for i, part := range []string{before, after} {
++		for _, l := range strings.Split(part, "\n") {
++			var p, name string
++			var r, t int64
++			if n, _ := fmt.Sscan(l, &p, &name, &r, &t); n < 4 {
++				continue
++			}
++			if i == 0 {
++				was[name] = r + t
++			} else if w, ok := was[name]; ok && r+t > w { // less: it was made anew
++				sum[p] += r + t - w
++			}
++			phy[name] = p
++		}
++	}
++	res := map[string]int64{}
++	for _, i := range ifaces {
++		res[i] = sum[phy[i]]
++	}
++	return res
++}
++
 +// ScanStep listens on one channel of a radio, the n-th of those it has, for
 +// about a tenth of a second. A radio with clients cannot be away for a whole
-+// scan; one channel now and then goes unnoticed. count: how many it has.
++// scan; one channel now and then goes unnoticed while hardly anything goes
++// through it (Traffic). count: how many it has.
 +func (cl *Client) ScanStep(iface string, n int) (bss []BSS, count int, err error) {
 +	if !ifaceSafe(iface) || n < 0 {
 +		return nil, 0, fmt.Errorf("scan: bad interface %q", iface)
@@ -3810,10 +3948,10 @@ index 0000000..349dd41
 +}
 diff --git a/internal/openwrt/mark_test.go b/internal/openwrt/mark_test.go
 new file mode 100644
-index 0000000..baabd9f
+index 0000000..4202f03
 --- /dev/null
 +++ b/internal/openwrt/mark_test.go
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,65 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -3855,6 +3993,28 @@ index 0000000..baabd9f
 +	rows := ScanTable(r, now, nil, map[string]bool{"home": true}, nil)
 +	if len(rows) != 1 || rows[0]["is_unifi"] != true || rows[0]["is_ubnt"] != true || rows[0]["serialno"] != "f09fc2000001" || rows[0]["sysid"] != 0xe537 {
 +		t.Errorf("%v", rows)
++	}
++}
++
++// What goes through a radio is what goes through all of its interfaces.
++func TestTraffic(t *testing.T) {
++	out := `phy0 phy0-ap0 100 200
++phy1 phy1-ap0 1000 1000
++phy1 phy1-ap4 5 5
++phy1 phy1-ap4.sta1 7000000000 9000000000
++phy2 phy2-ap0 900 900
++@@
++phy0 phy0-ap0 100 260
++phy1 phy1-ap0 1000 1500
++phy1 phy1-ap4 5 5
++phy1 phy1-ap4.sta1 7000100000 9030000000
++phy2 phy2-ap0 10 20
++phy2 phy2-ap1 123456 7
++`
++	got := traffic(out, []string{"phy0-ap0", "phy1-ap0", "phy2-ap0", "phy3-ap0"})
++	// phy2: started again meanwhile, and one that was not there before
++	if len(got) != 4 || got["phy0-ap0"] != 60 || got["phy1-ap0"] != 30100500 || got["phy2-ap0"] != 0 || got["phy3-ap0"] != 0 {
++		t.Fatal(got)
 +	}
 +}
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
@@ -5683,10 +5843,10 @@ index 0000000..52dc64e
 +}
 diff --git a/internal/openwrt/steer.go b/internal/openwrt/steer.go
 new file mode 100644
-index 0000000..59fa9c1
+index 0000000..fbf6259
 --- /dev/null
 +++ b/internal/openwrt/steer.go
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,308 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -5694,6 +5854,7 @@ index 0000000..59fa9c1
 +import (
 +	"encoding/json"
 +	"fmt"
++	"os"
 +	"os/exec"
 +	"regexp"
 +	"slices"
@@ -5748,6 +5909,8 @@ index 0000000..59fa9c1
 +	Bad   int      `json:"bad"`   // looks in a row at which it lost nearly everything
 +	Try   int64    `json:"try"`   // since when it is heard but does not connect
 +	Hold  int64    `json:"hold"`  // until then the other group goes first
++	Look  int64    `json:"look"`  // when it last listened for the preferred one
++	All   int64    `json:"all"`   // and on all of its channels
 +}
 +
 +const (
@@ -5756,6 +5919,8 @@ index 0000000..59fa9c1
 +	settle    = 50       // seconds on the other group before it goes to the preferred one
 +	stillOn   = 25       // seconds that a network that was heard counts as there
 +	patience2 = 60       // seconds that it is heard but does not connect
++	seldom    = 600      // seconds between two looks while the mesh is in use, and between two at all channels
++	inUse     = 125_000  // bytes per second: 1 Mbps
 +)
 +
 +func offered(p *Parents, accept []string, group string) (all []Offer) {
@@ -5908,12 +6073,47 @@ index 0000000..59fa9c1
 +	return
 +}
 +
++// used: does a lot go through this interface now?
++func used(iface string) bool {
++	sum := func() (n int64) {
++		for _, f := range []string{"rx_bytes", "tx_bytes"} {
++			b, _ := os.ReadFile("/sys/class/net/" + iface + "/statistics/" + f)
++			v, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
++			n += v
++		}
++		return
++	}
++	a := sum()
++	time.Sleep(time.Second / 2)
++	return 2*(sum()-a) >= inUse
++}
++
++// may: is it worth it to listen for the preferred group now, and on all of its
++// channels? What the other side sends meanwhile is lost, up to 0.15 s for each
++// channel, and that slows down a download for seconds. busy is asked only when needed.
++func (s *Steer) may(fresh bool, now int64, busy func() bool) (look, all bool) {
++	ago := func(t int64) bool { return now-t >= seldom || t > now }
++	if !fresh && !ago(s.Look) && busy() {
++		return false, false
++	}
++	s.Look = now
++	if all = fresh || ago(s.All); all {
++		s.All = now
++	}
++	return true, all
++}
++
 +// look: is the preferred group there, while the link is on the other one?
 +func (p *Parents) look(iface, ssid, router, want, to string, channel int, behind []string, now int64) {
-+	if p.Steer.Hold > now && p.Steer.Want == want && want != "" {
++	fresh := p.Steer.Want != want
++	if p.Steer.Hold > now && !fresh && want != "" {
 +		want = otherGroup(want)
 +	}
 +	if want == "" || to == "" || Group(channel) == want {
++		return
++	}
++	ok, all := p.Steer.may(fresh, now, func() bool { return used(iface) })
++	if !ok {
 +		return
 +	}
 +	known := []int{}
@@ -5935,8 +6135,10 @@ index 0000000..59fa9c1
 +			return
 +		}
 +	}
-+	ScanGroup(iface, want, nil)
-+	there()
++	if all {
++		ScanGroup(iface, want, nil)
++		there()
++	}
 +}
 +
 +// answers: does the router still answer to a question of full size? One of three is enough.
@@ -5955,10 +6157,10 @@ index 0000000..59fa9c1
 +}
 diff --git a/internal/openwrt/steer_test.go b/internal/openwrt/steer_test.go
 new file mode 100644
-index 0000000..a6eb475
+index 0000000..5ad5dc8
 --- /dev/null
 +++ b/internal/openwrt/steer_test.go
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,153 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -6087,12 +6289,37 @@ index 0000000..a6eb475
 +		t.Errorf("%+v", p.List)
 +	}
 +}
++
++// Each look costs the mesh packets: seldom while it is in use, and all channels of the group even less.
++func TestSteerLooksSeldom(t *testing.T) {
++	var s Steer
++	busy, asked := true, 0
++	is := func(now int64, fresh, look, all bool) {
++		t.Helper()
++		if l, a := s.may(fresh, now, func() bool { asked++; return busy }); l != look || a != all {
++			t.Fatalf("%d: %v %v; %+v", now, l, a, s)
++		}
++	}
++	is(100000, false, true, true)
++	is(100060, false, false, false) // in use
++	busy = false
++	is(100120, false, true, false) // only where it was heard before
++	busy = true
++	is(100180, false, false, false)
++	is(100720, false, true, true) // once in ten minutes it does
++	if asked != 3 {
++		t.Fatal(asked)
++	}
++	is(100730, true, true, true) // somebody wants the other one: now
++	is(90000, false, true, true) // the clock went back
++	is(90060, false, false, false)
++}
 diff --git a/internal/openwrt/strong.go b/internal/openwrt/strong.go
 new file mode 100644
-index 0000000..b72529e
+index 0000000..5c4a5c8
 --- /dev/null
 +++ b/internal/openwrt/strong.go
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,205 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -6125,6 +6352,49 @@ index 0000000..b72529e
 +		return nil, err
 +	}
 +	return parseChannelPowers(string(out)), nil
++}
++
++// The countries of Europe whose limits on the channels with radar are in Linux's
++// table (wireless-regdb, December 2026) as they are for a device without power
++// control of its own: 100 mW on 52 to 64 and 500 mW on 100 to 140. That is 3 dB
++// under the ones for a device that has it (ETSI EN 301 893). Croatia and Serbia
++// have the higher ones there, and other parts of the world other rules.
++const halved = "AD AL AT BA BE BG BL CH CY CZ DE DK EE ES FI FO FR GB GE GF GI GL GP GR HU IE IM IS IT LI LT LU LV MC MD ME MF MK MQ MT NL NO PF PL PM PT RE RO SE SI SK SM TR VA WF YT "
++
++// Lowered: are the limits of this country, and the ones this radio really has, 3 dB
++// lower already on channels with radar? hostapd cannot know that, and tells whoever
++// is connected to stay another 3 dB under them. known: false as long as the radio
++// has the rules of nowhere, or of quite another country, as in the first seconds.
++func (cl *Client) Lowered(section, country string) (low, known bool) {
++	chans, err := cl.ChannelPowers(section)
++	if err != nil {
++		return false, false
++	}
++	reg, err := cl.Run("iw reg get")
++	if err != nil {
++		return false, false
++	}
++	return lowered(string(reg), country, chans)
++}
++
++func lowered(reg, country string, chans []ChannelPower) (low, known bool) {
++	in := func(cc string) bool { return len(cc) == 2 && strings.Contains(halved, cc+" ") }
++	_, now, _ := strings.Cut(reg, "country ") // the first one is for all radios
++	now, _, _ = strings.Cut(now, ":")
++	if now != country && !in(now) && !strings.HasPrefix(now, "9") { // 98: what two countries have in common
++		return false, false
++	}
++	for _, c := range chans {
++		most := 20.0 // dBm, 100 mW
++		if c.Channel >= 100 {
++			most = 27 // 500 mW
++		}
++		if c.Radar && c.DBm > most {
++			return false, true
++		}
++		known = known || c.Radar
++	}
++	return known && in(country), known
 +}
 +
 +func parseChannelPowers(out string) []ChannelPower { return channelPowers(out, true) }
@@ -6257,10 +6527,10 @@ index 0000000..b72529e
 +}
 diff --git a/internal/openwrt/strong_test.go b/internal/openwrt/strong_test.go
 new file mode 100644
-index 0000000..326e9be
+index 0000000..fe0b1d1
 --- /dev/null
 +++ b/internal/openwrt/strong_test.go
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,104 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -6323,6 +6593,45 @@ index 0000000..326e9be
 +	} {
 +		if got := StrongestChannel(parseChannelPowers(belgium(c.low, c.high)), c.ht, c.radar, c.seen); got != c.want {
 +			t.Errorf("%s: %d, want %d", c.name, got, c.want)
++		}
++	}
++}
++
++// hostapd takes 3 dB off on channels with radar. In Belgium's table that has happened already.
++func TestLowered(t *testing.T) {
++	be, reg := parseChannelPowers(belgium(36, 165)), func(cc string) string {
++		return "global\ncountry " + cc + "\n\t(2400 - 2483 @ 40), (N/A, 20), (N/A)\n\nphy#5\ncountry GB: DFS-ETSI\n\t(5470 - 5730 @ 160), (N/A, 26), (0 ms), DFS\n\nphy#3\ncountry BE: DFS-ETSI\n"
++	}
++	usa := []ChannelPower{{Channel: 52, DBm: 24, Radar: true}, {Channel: 100, DBm: 24, Radar: true}}
++	for _, c := range []struct {
++		name, reg, country string
++		chans              []ChannelPower
++		low, known         bool
++	}{
++		{"Belgium", reg("BE: DFS-ETSI"), "BE", be, true, true},
++		{"the low radio of it", reg("BE: DFS-ETSI"), "BE", parseChannelPowers(belgium(36, 64)), true, true},
++		{"a radio with the rules of the factory", reg("98: DFS-ETSI"), "BE", be, true, true},
++		{"the same, and the last one counts for all", reg("GB: DFS-ETSI"), "BE", be, true, true},
++		{"higher limits", reg("BE: DFS-ETSI"), "BE", []ChannelPower{{Channel: 36, DBm: 23}, {Channel: 100, DBm: 30, Radar: true}}, false, true},
++		{"100 mW is the limit on 52 to 64", reg("BE: DFS-ETSI"), "BE", []ChannelPower{{Channel: 52, DBm: 23, Radar: true}}, false, true},
++		{"Croatia has the higher ones", reg("HR: DFS-ETSI"), "HR", []ChannelPower{{Channel: 52, DBm: 23, Radar: true}}, false, true},
++		{"the USA", reg("US: DFS-FCC"), "US", usa, false, true},
++		{"the USA, and nothing above the limit of Europe", reg("US: DFS-FCC"), "US", usa[1:], false, true},
++		{"the USA, on a radio from Europe", reg("98: DFS-ETSI"), "US", be, false, true},
++		{"the rules of quite another country yet", reg("US: DFS-FCC"), "BE", usa, false, false},
++		{"just started", reg("00: DFS-UNSET"), "BE", be, false, false},
++		{"the radio is not there yet", reg("BE: DFS-ETSI"), "BE", nil, false, false},
++		{"nothing at all", "", "BE", be, false, false},
++		{"no country", reg("BE: DFS-ETSI"), "", be, false, true},
++		{"no channels with radar", reg("BE: DFS-ETSI"), "BE", parseChannelPowers(belgium(36, 48)), false, false},
++	} {
++		if low, known := lowered(c.reg, c.country, c.chans); low != c.low || known != c.known {
++			t.Errorf("%s: %v %v", c.name, low, known)
++		}
++	}
++	for _, cc := range strings.Fields(halved) {
++		if len(cc) != 2 || strings.Count(halved, cc+" ") != 1 {
++			t.Error(cc)
 +		}
 +	}
 +}
@@ -7519,10 +7828,10 @@ index 0000000..54cd90b
 +}
 diff --git a/internal/translate/strong_test.go b/internal/translate/strong_test.go
 new file mode 100644
-index 0000000..48d4f54
+index 0000000..80ca39e
 --- /dev/null
 +++ b/internal/translate/strong_test.go
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,68 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package translate
@@ -7551,11 +7860,56 @@ index 0000000..48d4f54
 +		}
 +	}
 +}
++
++// Nobody has to stay 3 dB under a limit that is 3 dB lower already.
++func TestLowered(t *testing.T) {
++	for _, x := range []struct {
++		name, band, country, now, code string
++		low, known, quiet              bool
++		want                           string
++	}{
++		{"set", "5g", "BE", "", "56", true, true, false, "0"},
++		{"there already", "5g", "BE", "0", "56", true, true, false, ""},
++		{"just started: it stays", "5g", "BE", "0", "56", false, false, false, ""},
++		{"just started: not yet", "5g", "BE", "", "56", false, false, false, ""},
++		{"by hand", "5g", "BE", "2", "56", true, true, false, ""},
++		{"by hand, elsewhere", "5g", "US", "2", "840", false, true, false, ""},
++		{"another country", "5g", "US", "0", "840", false, true, false, "deleted"},
++		{"the country changes now", "5g", "BE", "0", "840", true, true, false, "deleted"},
++		{"the country changes now, to this one", "5g", "US", "", "56", true, true, false, ""},
++		{"2.4 GHz", "2g", "BE", "", "56", true, true, false, ""},
++		{"a bridge has no network there", "5g", "BE", "", "56", true, true, true, ""},
++	} {
++		n := map[string]string{"5g": "11naht80", "2g": "11nght20"}[x.band]
++		cfg := map[string]string{"radio.1.phyname": "wifi1", "radio.1.ieee_mode": n, "radio.1.channel": "36", "radio.1.countrycode": x.code}
++		cur := map[string]string{"wireless.radio0": "wifi-device", "wireless.radio0.band": x.band, "wireless.radio0.channel": "36", "wireless.radio0.htmode": "VHT80", "wireless.radio0.country": x.country}
++		if x.now != "" {
++			cur["wireless.radio0.local_pwr_constraint"] = x.now
++		}
++		got, asked := "", ""
++		f := Features{Quiet: x.quiet, Lowered: func(sec, country string) (bool, bool) { asked = sec + " " + country; return x.low, x.known }}
++		for _, o := range Plan(cfg, cur, f).Ops {
++			if o.Key == "wireless.radio0.local_pwr_constraint" {
++				if got = o.Value; o.Del {
++					got = "deleted"
++				}
++			}
++		}
++		if got != x.want || asked != "" && asked != "radio0 "+map[string]string{"56": "BE", "840": "US"}[x.code] {
++			t.Errorf("%s: %q, asked %q", x.name, got, asked)
++		}
++	}
++}
 diff --git a/internal/translate/translate.go b/internal/translate/translate.go
-index 023bfeb..21c13fa 100644
+index 023bfeb..95c79bd 100644
 --- a/internal/translate/translate.go
 +++ b/internal/translate/translate.go
-@@ -12,6 +12,7 @@ import (
+@@ -8,10 +8,12 @@
+ package translate
+ 
+ import (
++	"cmp"
+ 	"crypto/sha1"
  	"crypto/sha256"
  	"encoding/hex"
  	"fmt"
@@ -7563,7 +7917,7 @@ index 023bfeb..21c13fa 100644
  	"regexp"
  	"slices"
  	"sort"
-@@ -133,6 +134,13 @@ type Features struct {
+@@ -133,6 +135,13 @@ type Features struct {
  	// ("wifi0" -> "2g"). When set, system_cfg radios with other names are
  	// ignored (the controller can remember radios that do not exist).
  	Phys map[string]string
@@ -7577,7 +7931,7 @@ index 023bfeb..21c13fa 100644
  	// Sections: the UCI wifi-device behind each reported radio name. With
  	// two radios in one band (5 GHz low and high) each name keeps its own
  	// device; without it a band maps to its first wifi-device.
-@@ -145,6 +153,17 @@ type Features struct {
+@@ -145,6 +154,21 @@ type Features struct {
  	// hostapd's automatic selection failed on that radio (openwrt/acs.go).
  	// Used while the controller asks for "auto" with the same htmode.
  	AutoChannel map[string]AutoChannel
@@ -7590,12 +7944,16 @@ index 023bfeb..21c13fa 100644
 +	// measured to be the best one, 0 = none. It goes before all others, and is 80
 +	// MHz wide.
 +	MeshChannel func(section, country string) int
++	// Lowered: the limits of this country are already 3 dB lower on the channels
++	// with radar (openwrt/strong.go), so nobody has to stay under them. Not known
++	// while the radio does not have the rules of the country yet: it stays as it is.
++	Lowered func(section, country string) (low, known bool)
 +	// Without: wifi-devices that have no Wi-Fi networks for devices, only the mesh.
 +	Without func(section string) bool
  	// FTRelay: the daemon can relay 802.11r key-exchange frames between
  	// hostapd and UniFi APs on this AP (internal/ftrelay). Only then a WLAN
  	// with fast roaming gets the controller's mobility domain and key;
-@@ -170,11 +189,44 @@ type Features struct {
+@@ -170,11 +194,44 @@ type Features struct {
  	APVLAN map[string]bool
  }
  
@@ -7641,7 +7999,7 @@ index 023bfeb..21c13fa 100644
  	phyBand := map[string]string{}
  
  	// --- radios ---
-@@ -216,6 +268,13 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -216,6 +273,13 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
  			want["htmode"] = ht
  		}
@@ -7655,7 +8013,7 @@ index 023bfeb..21c13fa 100644
  		// Automatic channel on 2.4 GHz: 1, 6 or 11, as a UniFi AP chooses. hostapd
  		// left alone also takes 12 and 13 where the country allows them.
  		const auto24 = "1 6 11"
-@@ -234,7 +293,34 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -234,7 +298,34 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  				r.Notes = append(r.Notes, fmt.Sprintf("radio %s: automatic channel asked for, but hostapd's channel selection failed on this radio: channel %d, chosen by the daemon", sec, a.Channel))
  			}
  		}
@@ -7691,7 +8049,25 @@ index 023bfeb..21c13fa 100644
  			want["country"] = cc
  		} else if raw != "" {
  			r.Notes = append(r.Notes, fmt.Sprintf("radio %s: unknown country code %q from the controller: country left as it is", sec, raw))
-@@ -269,13 +355,36 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -263,19 +354,54 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+ 				r.Ops = append(r.Ops, Op{Del: true, Key: k + "txpower", Old: cur[k+"txpower"]})
+ 			}
+ 		}
++		if band == "5g" && !f.Quiet && f.Lowered != nil {
++			old, country := cur[k+"local_pwr_constraint"], cmp.Or(want["country"], cur[k+"country"])
++			low, known := f.Lowered(sec, country)
++			if country != cur[k+"country"] { // nobody knows the new rules before the radio has them
++				low, known = false, true
++			}
++			if known && low && old == "" { // not through diff: for that a "0" is the same as nothing
++				r.Ops = append(r.Ops, Op{Key: k + "local_pwr_constraint", Value: "0"})
++			} else if known && !low && old == "0" {
++				r.Ops = append(r.Ops, Op{Del: true, Key: k + "local_pwr_constraint", Old: old})
++			}
++		}
+ 		r.Ops = append(r.Ops, diff(k, want, cur, nil)...)
+ 	}
+ 
  	// --- WLANs: aaa.N (security) + wireless.N (vap) per radio ---
  	type iface struct{ ssid, device string }
  	wanted := map[iface]bool{}
@@ -7729,7 +8105,7 @@ index 023bfeb..21c13fa 100644
  			continue
  		}
  		if cfg[w+"element_adopt"] == "enabled" {
-@@ -283,20 +392,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -283,20 +409,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  			// adopted over Wi-Fi). Translated like any WLAN; it is hidden.
  			r.Notes = append(r.Notes, fmt.Sprintf("wireless.%s: element-adopt hidden SSID %q", n, cfg[w+"ssid"]))
  		}
@@ -7753,7 +8129,7 @@ index 023bfeb..21c13fa 100644
  		ifs := findIface(cur, sec, ssid)
  		enc, note := encryption(cfg, a)
  		keys, problem := privateKeys(cfg, n, enc, vlanNet[cfg[w+"devname"]], f)
-@@ -313,7 +414,17 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -313,7 +431,17 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  			continue
  		}
  		if ifs == "" {
@@ -7772,7 +8148,7 @@ index 023bfeb..21c13fa 100644
  			r.Notes = append(r.Notes, fmt.Sprintf("new wifi-iface %s for %q on %s", ifs, ssid, sec))
  			r.Ops = append(r.Ops, Op{Key: "wireless." + ifs, Value: "wifi-iface"})
  		}
-@@ -329,6 +440,9 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -329,6 +457,9 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		if n := vlanNet[cfg[w+"devname"]]; n != "" {
  			want["network"] = n
  		}
@@ -7782,7 +8158,7 @@ index 023bfeb..21c13fa 100644
  		if sched != nil && want["disabled"] == "0" {
  			// the AP's schedule script owns "disabled" for this WLAN
  			delete(want, "disabled")
-@@ -380,6 +494,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -380,6 +511,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  				r.Ops = append(r.Ops, Op{Del: true, Key: k + o, Old: old})
  			}
  		}
@@ -7795,7 +8171,7 @@ index 023bfeb..21c13fa 100644
  		ftLists := planFT(cfg, a, ssid, ifs, want, cur, k, f, &r)
  		policy, macs := macACL(cfg, cfg[w+"devname"])
  		if policy != "disable" {
-@@ -432,11 +552,13 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -432,11 +569,13 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  				bssOpts = []string{"wpa_key_mgmt=" + km}
  			}
  		}
@@ -7811,7 +8187,7 @@ index 023bfeb..21c13fa 100644
  			}
  		}
  		if hasTaggedKey(keys) {
-@@ -451,7 +573,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -451,7 +590,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  			keepPrivate["wireless."+ifs] = true
  			r.Ops = append(r.Ops, diff(k, map[string]string{"dynamic_vlan": "1"}, cur, nil)...)
  			r.planPrivateKeys(cur, ifs, keys, keepPrivate)
@@ -7820,7 +8196,7 @@ index 023bfeb..21c13fa 100644
  			if cur[k+"key"] != psk {
  				r.Ops = append(r.Ops, Op{Key: k + "key", Value: psk, Old: cur[k+"key"], Secret: true})
  			}
-@@ -468,7 +590,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -468,7 +607,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  			continue
  		}
  		s := strings.TrimPrefix(key, "wireless.")
@@ -7829,7 +8205,7 @@ index 023bfeb..21c13fa 100644
  			continue
  		}
  		if !wanted[iface{cur[key+".ssid"], cur[key+".device"]}] && cur[key+".disabled"] != "1" {
-@@ -649,6 +771,12 @@ func encryption(cfg Cfg, a string) (string, string) {
+@@ -649,6 +788,12 @@ func encryption(cfg Cfg, a string) (string, string) {
  		}
  		return false
  	}
@@ -7842,7 +8218,7 @@ index 023bfeb..21c13fa 100644
  	psk, sae := has("WPA-PSK") || has("WPA-PSK-SHA256"), has("SAE")
  	// UniFi lists only SAE for a WPA2/WPA3 network and marks the mix with
  	// wpa3.transition (seen live on Network 10.6).
-@@ -665,8 +793,8 @@ func encryption(cfg Cfg, a string) (string, string) {
+@@ -665,8 +810,8 @@ func encryption(cfg Cfg, a string) (string, string) {
  	case len(mgmt) == 0:
  		return "psk2+ccmp", "no key mgmt listed, assumed WPA2-PSK"
  	default:
@@ -8921,7 +9297,7 @@ index 0000000..6d35aa8
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..a568dbb
+index 0000000..b9b93e1
 --- /dev/null
 +++ b/internal/webui/index.html
 @@ -0,0 +1,801 @@
@@ -9623,7 +9999,7 @@ index 0000000..a568dbb
 +  $('#best').hidden=!m.on||!(o.length||doing)
 +  if(m.on&&(o.length||doing)){
 +   $('#mbtext').textContent='The button measures every channel that your router can use for the mesh, and keeps the fastest on both sides, also when UniFi has set another one. A channel that loses packets counts for less, for the internet is slower after each one. With a Linksys MR8300 before 1.0.19 it only compares the two channels of now. '+(m.night?'It also does this by itself, between 3 and 5 at night: once a week, after an update, or when the mesh has become slower.':'It does not do this by itself.')
-+   $('#mbsides').replaceChildren(...(did.length?did:o).map(x=>{const e=el('tr'),q=o.find(y=>y.channel==x.channel)||{},on=!doing&&q.group&&q.group==m.now;e.append(el('td',x.channel+(on?', in use':'')),el('td',x.allowed?Math.round(x.allowed):''),el('td',x.signal||q.signal||''),el('td',x.error?'Failed':mb(x.down)),el('td',x.error?'':mb(x.up)),el('td',!x.sent||x.error?'':x.gone?(100*x.gone/x.sent).toFixed(3):'0'));e.firstChild.style.whiteSpace='normal';return e}))
++   $('#mbsides').replaceChildren(...(did.length?did:o).map(x=>{const e=el('tr'),q=o.find(y=>y.channel==x.channel)||{},on=!doing&&q.group&&q.group==m.now;e.append(el('td',x.channel+(on?', in use':'')),el('td',x.allowed?Math.round(x.allowed):''),el('td',x.signal||q.signal||''));if(x.error){const f=el('td',x.error);f.colSpan=3;f.style.whiteSpace='normal';e.append(f)}else e.append(el('td',mb(x.down)),el('td',mb(x.up)),el('td',!x.sent?'':x.gone?(100*x.gone/x.sent).toFixed(3):'0'));e.firstChild.style.whiteSpace='normal';return e}))
 +   if(!doing){
 +    const c=g=>(o.find(x=>x.group==g)||{}).channel||''
 +    $('#mbsaid').textContent=l.error?l.error:
@@ -9728,10 +10104,10 @@ index 0000000..a568dbb
 +</html>
 diff --git a/internal/webui/meshbest.go b/internal/webui/meshbest.go
 new file mode 100644
-index 0000000..d0f62e5
+index 0000000..823bdc5
 --- /dev/null
 +++ b/internal/webui/meshbest.go
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,590 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -10030,14 +10406,26 @@ index 0000000..d0f62e5
 +	})
 +
 +	on := now
-+	percent := 0
++	percent, half := 3, 35/len(sides)
++	if was == otherOf(now) {
++		// Otherwise the watcher goes to the wanted radio in the middle of the first measurement.
++		say(percent, "Keeping the mesh on channel %d for the first one", at[now])
++		if err := s.prefer(now); err != nil {
++			end(was, "The setting could not be saved. See the log.")
++			return
++		}
++		sleep(ctx, 12*b.step)
++	}
 +	// to brings the mesh to a channel; "" or what went wrong.
 +	to := func(group string, channel int) string {
 +		if !openwrt.SameBlock(at[group], channel) || narrow[group] {
 +			if on == group { // away from the radio that is going to change
++				if at[otherOf(group)] == 0 {
++					return "No connection on the other channel."
++				}
 +				say(percent, "Going to channel %d first. The mesh is away for a moment", at[otherOf(group)])
 +				s.hearOn(iface, otherOf(group))
-+				if s.prefer(otherOf(group)) != nil || !s.meshOn(ctx, otherOf(group), 100) {
++				if s.prefer(otherOf(group)) != nil || !s.meshOn(ctx, otherOf(group), patience) {
 +					return "No connection on the other channel."
 +				}
 +				on = otherOf(group)
@@ -10050,6 +10438,7 @@ index 0000000..d0f62e5
 +			}
 +			at[group], narrow[group] = channel, false
 +			if !s.heardOn(ctx, iface, group, channel) {
++				at[group] = 0 // so a second try asks the router again
 +				return "Not heard there."
 +			}
 +		}
@@ -10060,25 +10449,28 @@ index 0000000..d0f62e5
 +				log.Printf("WEB: channel of the mesh: %v", err)
 +				return "The setting could not be saved."
 +			}
-+			if !s.meshOn(ctx, group, 100) {
++			if !s.meshOn(ctx, group, patience) {
 +				s.hearOn(iface, otherOf(group))
 +				s.prefer(otherOf(group)) // where it was
 +				s.meshOn(ctx, otherOf(group), 90)
 +				return "No connection there."
 +			}
 +			on = group
++		} else if !s.meshOn(ctx, group, patience) { // on it already, but perhaps just away
++			return "The mesh did not come back there."
 +		}
 +		return ""
 +	}
-+	for i := range sides {
-+		x := &sides[i]
-+		percent = 5 + 85*i/len(sides)
++	measure := func(x *meshSide) {
++		if _, id, ch := s.meshLink(); id != "" {
++			on = openwrt.Group(ch) // it can have gone to the other radio by itself
++		}
 +		if x.Error = to(x.Group, x.Channel); x.Error != "" {
-+			continue
++			return
 +		}
 +		_, _, x.Channel = s.meshLink()
 +		at[x.Group] = x.Channel
-+		say(percent+40/len(sides), "Measuring channel %d", x.Channel)
++		say(percent+half, "Measuring channel %d", x.Channel)
 +		x.Down, x.Up, x.Error = s.bestTest(ctx, host)
 +		x.Sent, x.Gone = b.sent, b.gone
 +		_, id, ch := s.meshLink()
@@ -10091,6 +10483,18 @@ index 0000000..d0f62e5
 +					x.Signal = z.Signal
 +				}
 +			}
++		}
++	}
++	for i := range sides {
++		percent = 5 + 75*i/len(sides)
++		measure(&sides[i])
++	}
++	// One that failed gets a second chance: a link that starts again on another channel sometimes needs longer, or falls away once.
++	for i := range sides {
++		if x := &sides[i]; x.Error != "" && ctx.Err() == nil {
++			log.Printf("WEB: channel %d: %s Trying it once more", x.Channel, x.Error)
++			percent, half = 82+8*i/len(sides), 2
++			measure(x)
 +		}
 +	}
 +	if ctx.Err() != nil {
@@ -10149,9 +10553,10 @@ index 0000000..d0f62e5
 +}
 +
 +const (
-+	tooWeak = 10                             // dB: a channel with so much less power than another one is not tried
-+	bestKey = "unifi-openwrt.main.meshbest"  // when it was measured, how fast it was, and with which version
-+	autoKey = "unifi-openwrt.main.meshnight" // "0": not by itself in the night
++	tooWeak  = 10                             // dB: a channel with so much less power than another one is not tried
++	patience = 150                            // seconds until the data go over the mesh on another channel; mostly 50 are enough
++	bestKey  = "unifi-openwrt.main.meshbest"  // when it was measured, how fast it was, and with which version
++	autoKey  = "unifi-openwrt.main.meshnight" // "0": not by itself in the night
 +)
 +
 +func otherOf(group string) string { return map[string]string{"low": "high", "high": "low"}[group] }
@@ -10295,10 +10700,10 @@ index 0000000..d0f62e5
 +}
 diff --git a/internal/webui/meshbest_test.go b/internal/webui/meshbest_test.go
 new file mode 100644
-index 0000000..b4a7460
+index 0000000..28b70f3
 --- /dev/null
 +++ b/internal/webui/meshbest_test.go
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,179 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -10338,7 +10743,9 @@ index 0000000..b4a7460
 +		case c == "uci -q get "+openwrt.GroupKey:
 +			return []byte(group + "\n"), nil
 +		case strings.HasPrefix(c, "uci set "+openwrt.GroupKey+"="):
-+			if group = c[strings.Index(c, "=")+1:]; group != cannot {
++			if group = c[strings.Index(c, "=")+1:]; group+"1" == cannot {
++				cannot = "" // the first time only
++			} else if group != cannot {
 +				link = group
 +			}
 +		case c == "uci -q delete "+openwrt.GroupKey:
@@ -10430,6 +10837,50 @@ index 0000000..b4a7460
 +	}
 +	if a.Sent, a.Gone = 0, 0; score(a) != score(meshSide{Down: 440, Up: 90}) { // a router that does not tell
 +		t.Fatal(score(a))
++	}
++}
++
++// The mesh was on the other radio than the wanted one. The watcher would have gone there in the middle of the first
++// measurement: "Failed" for the channel of now, whichever that was.
++func TestMeshBestStaysWhereItMeasures(t *testing.T) {
++	s, state := bridgeFor(t, map[string][2]float64{"low": {219, 71}, "high": {307, 107}}, "low1")
++	s.Run("uci", "set", openwrt.GroupKey+"=high")
++	s.Run("uci", "set", openwrt.GroupKey+"=low")
++	if state() != "low high" {
++		t.Fatal(state())
++	}
++	test := s.best.test
++	s.best.test = func(ctx context.Context, host string) (float64, float64, string) {
++		if x := strings.Fields(state()); x[0] != x[1] { // the watcher
++			s.Run("uci", "set", openwrt.GroupKey+"="+x[0])
++		}
++		return test(ctx, host)
++	}
++	s.findBest("http://192.168.1.1/speed/")
++	if r := s.best.r; state() != "high high" || r.Kept != "high" || r.Channel != 104 || len(r.Sides) != 2 || r.Sides[0].Channel != 104 || r.Sides[0].Error+r.Sides[1].Error != "" || r.Sides[0].Down != 307 {
++		t.Fatalf("%s %+v", state(), r)
++	}
++}
++
++// One that does not connect is tried once more.
++func TestMeshBestTriesTwice(t *testing.T) {
++	s, state := bridgeFor(t, map[string][2]float64{"low": {219, 71}, "high": {307, 107}}, "high1")
++	s.findBest("http://192.168.1.1/speed/")
++	if r := s.best.r; state() != "high high" || r.Kept != "high" || r.Sides[1].Error != "" || r.Sides[1].Down != 307 {
++		t.Fatalf("%s %+v", state(), r)
++	}
++	// the test itself breaks off once
++	s, state = bridgeFor(t, map[string][2]float64{"low": {219, 71}, "high": {307, 107}}, "")
++	n, test := 0, s.best.test
++	s.best.test = func(ctx context.Context, host string) (float64, float64, string) {
++		if n++; n == 1 {
++			return 12, 0, "The connection fell away for too long."
++		}
++		return test(ctx, host)
++	}
++	s.findBest("http://192.168.1.1/speed/")
++	if r := s.best.r; n != 3 || state() != "high high" || r.Sides[0].Error != "" || r.Sides[0].Down != 219 {
++		t.Fatalf("%d %s %+v", n, state(), r)
 +	}
 +}
 diff --git a/internal/webui/meshchan.go b/internal/webui/meshchan.go

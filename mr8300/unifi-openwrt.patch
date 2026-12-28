@@ -40,7 +40,7 @@ index b979504..3894e91 100644
  		strongPicks[key] = n
  		if b, err := json.Marshal(strongPicks); err == nil && strongPath != "" {
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index ed73f11..6333eb6 100644
+index e8ae9dc..8b95370 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -48,6 +48,7 @@ import (
@@ -184,7 +184,7 @@ index ed73f11..6333eb6 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -1129,6 +1164,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -1130,6 +1165,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -192,7 +192,7 @@ index ed73f11..6333eb6 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1247,6 +1283,47 @@ var detectedUplink string
+@@ -1248,6 +1284,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -240,7 +240,7 @@ index ed73f11..6333eb6 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1526,26 +1603,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1527,26 +1604,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			serve = true
  		}
  	}
@@ -285,7 +285,7 @@ index ed73f11..6333eb6 100644
  		parent := "any parent"
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
-@@ -1740,6 +1826,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1741,6 +1827,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -2158,7 +2158,7 @@ index 0000000..ab1a628
 +}
 diff --git a/internal/adblock/server.go b/internal/adblock/server.go
 new file mode 100644
-index 0000000..75ae74e
+index 0000000..c85d1cf
 --- /dev/null
 +++ b/internal/adblock/server.go
 @@ -0,0 +1,623 @@
@@ -2541,7 +2541,7 @@ index 0000000..75ae74e
 +	return r
 +}
 +
-+const remember = 400
++const remember = 1000
 +
 +func (s *Server) note(from net.Addr, id, name, list, rule string, blocked bool) {
 +	client := ""
@@ -3515,10 +3515,10 @@ index 0000000..2aa2617
 +	}
 +}
 diff --git a/internal/translate/translate.go b/internal/translate/translate.go
-index 21c13fa..cd2b113 100644
+index 95c79bd..1f47aea 100644
 --- a/internal/translate/translate.go
 +++ b/internal/translate/translate.go
-@@ -125,6 +125,13 @@ type Features struct {
+@@ -126,6 +126,13 @@ type Features struct {
  	SwitchUplink string         // trusted uplink port (-uplink-port or gateway FDB) for switch-port / bridge-vlan management
  	SwitchPorts  map[int]string // UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports (switch section)
  	K, V, R      bool
@@ -3532,7 +3532,7 @@ index 21c13fa..cd2b113 100644
  	// Force11k: 802.11k on for every WLAN, whatever the controller sends
  	// (-force-11k). The controller's WLAN field rrm_enabled has no switch
  	// in its UI, so system_cfg says 11k.status=disabled unless it was set
-@@ -193,6 +200,9 @@ type Features struct {
+@@ -198,6 +205,9 @@ type Features struct {
  // (openwrt/mesh.go) adds and removes it, not the plan.
  const MeshAP = "unifi_meshap"
  
@@ -3542,7 +3542,7 @@ index 21c13fa..cd2b113 100644
  // Plan computes the UCI changes that make the AP match system_cfg. Settings
  // the AP cannot honour are clamped (left off) and noted.
  // quiet is cfg with every WLAN off. (Not left out: then their VLANs would go
-@@ -264,6 +274,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -269,6 +279,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  		if ch := cfg[p+"channel"]; ch != "" {
  			want["channel"] = ch // "auto" or a number
@@ -3555,7 +3555,7 @@ index 21c13fa..cd2b113 100644
  		}
  		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
  			want["htmode"] = ht
-@@ -590,7 +606,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -607,7 +623,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  			continue
  		}
  		s := strings.TrimPrefix(key, "wireless.")
@@ -3564,7 +3564,7 @@ index 21c13fa..cd2b113 100644
  			continue
  		}
  		if !wanted[iface{cur[key+".ssid"], cur[key+".device"]}] && cur[key+".disabled"] != "1" {
-@@ -599,9 +615,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -616,9 +632,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  	}
  
@@ -4009,10 +4009,10 @@ index 0000000..54419e9
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..9b0d439
+index 0000000..f61a2ce
 --- /dev/null
 +++ b/internal/webui/gateway.html
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,494 @@
 +<!-- words:  -->
 +access point
 +router
@@ -4083,7 +4083,9 @@ index 0000000..9b0d439
 +.line2{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.line2 input[type=text]{flex:1;min-width:180px;width:auto;margin:0}.line2 select{width:auto;min-width:150px;margin:0}
 +tr.no td{color:var(--soft)}
 +.big{font-size:15px}
-+@media (max-width:760px){.cells{grid-template-columns:repeat(2,1fr)}.checks>div{grid-template-columns:14px 1fr}.checks>div span:last-child{grid-column:2}.hero{flex-wrap:wrap}}
++@media (max-width:760px){.cells{grid-template-columns:repeat(2,1fr)}.checks>div{grid-template-columns:14px 1fr}.checks>div span:last-child{grid-column:2}.hero{flex-wrap:wrap}.slim th:nth-child(n+3),.slim td:nth-child(n+3){display:none}}
++.sub{display:block}
++@media (min-width:761px){.slim .sub{display:none}}
 +<!-- before:  <symbol id="logo" -->
 + <symbol id="box" viewBox="0 0 360 250">
 +  <g fill="#26282c" stroke="#4b4f56" stroke-width="1.5" stroke-linejoin="round">
@@ -4137,7 +4139,7 @@ index 0000000..9b0d439
 +    <div class="card"><h2>Networks</h2><p class="soft">Where ads are blocked. UniFi does not change this, and does not need to know.</p><div class="items" id="anets"></div>
 +     <label class="check"><input type="checkbox" id="aothers"><span>Also for devices that use another DNS server on the internet<br><span class="soft">Many televisions and apps ask Google or Cloudflare, and not this router. A DNS server of your own, in one of your networks, is left alone.</span></span></label></div>
 +    <div class="card"><h2>Lists</h2><p class="soft">Each list that is on is looked at for a new version every day.</p><div class="items" id="alists"></div>
-+     <label class="check"><input type="checkbox" id="avideo"><span>Prime Video must keep playing<br><span class="soft">What Prime Video needs to start an episode and to get the video is never blocked, whatever a list says. Without this more can be blocked, but often nothing plays any more.</span></span></label>
++     <label class="check"><input type="checkbox" id="avideo"><span>Prime Video must keep playing<br><span class="soft">What Prime Video needs to start an episode and to get the video is never blocked, whatever a list says. Its ads come from the same servers as the episode, so they stay. Without this more is blocked, but often nothing plays any more.</span></span></label>
 +     <form id="aadd" style="max-width:560px;margin-top:8px">
 +      <label class="f">Add a list<select id="aknown"></select></label>
 +      <div id="aown"><label class="f">Address of the list<input type="text" id="aurl" autocomplete="off" spellcheck="false" placeholder="https://"></label><label class="f">Name<input type="text" id="aname" autocomplete="off" placeholder="Taken from the address when you leave this empty"></label></div>
@@ -4152,13 +4154,13 @@ index 0000000..9b0d439
 +      <tr><td><code>/^ads?\d+\./</code><td class="wrap">A regular expression</tr><tr><td><code>10.0.0.5 nas.home</code><td class="wrap">Gives this name an address of your own</tr><tr><td><code># text</code><td class="wrap">A note for yourself</tr></tbody></table></div>
 +      <p class="soft">Rules of AdGuard and lines of a hosts file work too.</p></details></div>
 +    <div class="card"><h2>What was asked lately</h2><p class="soft">Only in the memory of this router: a restart empties it.</p>
-+     <div class="line2"><select id="afilter" aria-label="Which ones"><option value="blocked">Only what was blocked</option><option value="all">Everything</option></select><input type="text" id="afind" autocomplete="off" spellcheck="false" placeholder="Device or name" aria-label="Device or name"><button class="quiet" id="aforget">Empty it</button></div>
-+     <div class="scroll"><table><thead><tr><th>Name<th><th>What happened<th>Device<th>Time</tr></thead><tbody id="alog"></tbody></table></div></div>
++     <div class="line2"><select id="afilter" aria-label="Which ones"><option value="blocked">Only what was blocked</option><option value="let">Only what was let through</option><option value="all">Everything</option></select><input type="text" id="afind" autocomplete="off" spellcheck="false" placeholder="Device or name" aria-label="Device or name"><button class="quiet" id="aforget">Empty it</button></div>
++     <div class="scroll"><table class="slim"><thead><tr><th>Name<th><th>What happened<th>Device<th>Time</tr></thead><tbody id="alog"></tbody></table></div></div>
 +    <div class="card"><h2>Devices that are left alone</h2><p class="soft">Nothing is blocked for these, in any network.</p><div class="items" id="askip"></div>
 +     <div class="line2"><select id="adev" aria-label="Device"></select><button class="quiet" id="aleave">Leave alone</button></div></div>
 +    <div class="card"><h2>Good to know</h2><ul class="plain">
 +     <li>Something does not work any more? Look above at what was blocked, and press <b>Allow</b>. The device can take a minute to notice, or restart the app.</li>
-+     <li>Ads that come from the same address as the video or the page itself stay, as on YouTube. No router can take those out.</li>
++     <li>Ads that come from the same address as the video or the page itself stay, as on YouTube and in Prime Video. No router can take those out.</li>
 +     <li>The list for Prime Video is an experiment of its maker, for America. It takes out few ads or none: they come from the same servers as the episode.</li>
 +     <li>A device with a VPN, iCloud Private Relay, or its own encrypted DNS goes around this. The list <i>HaGeZi: no DNS around it</i> closes most of those ways.</li></ul></div>
 +   </section>
@@ -4462,9 +4464,11 @@ index 0000000..9b0d439
 + const find=$('#afind').value.trim().toLowerCase(),net=i=>(ab.networks.find(n=>n.id==i)||{}).name||''
 + if(!$('#alog').matches(':hover')||!$('#alog').children.length||drawAdblock.now){
 +  drawAdblock.now=false
-+  const l=ab.last.filter(x=>($('#afilter').value=='all'||x.blocked)&&(!find||x.name.includes(find)||x.client.includes(find)||(names[x.client]||'').toLowerCase().includes(find))).slice(0,100)
++  const l=ab.last.filter(x=>($('#afilter').value=='all'||x.blocked==($('#afilter').value=='blocked'))&&(!find||x.name.includes(find)||x.client.includes(find)||(names[x.client]||'').toLowerCase().includes(find))).slice(0,100)
 +  put('#alog',...(l.length?l.map(x=>{const b=button(x.blocked?'Allow':'Block',()=>{drawAdblock.now=true;abDo({do:'rule',name:x.name,on:!x.blocked})}),n=el('span',x.name);n.style.cssText='display:block;min-width:150px;overflow-wrap:anywhere'
-+   const t=tr(n,span2(b),(x.blocked?'Blocked by ':x.list?'Allowed by ':'')+(x.list||'').replace(/^Your/,'your'),names[x.client]||x.client,new Date(x.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}));t.title=net(x.net)+(x.rule?', rule '+x.rule:'')
++   const c=[(x.blocked?'Blocked by ':x.list?'Allowed by ':'')+(x.list||'').replace(/^Your/,'your'),names[x.client]||x.client,new Date(x.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})]
++   n.append(el('span',c.filter(Boolean).join(', '),'soft sub'))
++   const t=tr(n,span2(b),...c);t.title=net(x.net)+(x.rule?', rule '+x.rule:'')
 +   t.children[1].className='';return t}):[none(on.length?'Nothing yet':'Off')]))
 + }
 +}
@@ -4616,7 +4620,7 @@ index 0000000..5b37321
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index a568dbb..114d00e 100644
+index b9b93e1..2fc207c 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
 @@ -376,8 +376,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)

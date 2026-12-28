@@ -58,7 +58,7 @@ for T in ${1:-ath79 ipq40xx}; do
 		case "$COMMIT:${f##*/}" in ef1f51b*:005-*) continue ;; esac		# one part of it (in wmi.c) is in the newer source already
 		[ -z "$(grep -A3 'ath10k-6\.18' "$B/patch.log" | grep FAILED)" ] || { cat "$B/patch.log"; exit 1; }
 	done
-	case $COMMIT in ef1f51b*) for f in "$HERE"/patches/all/*.patch "$HERE/patches/$T"/*.patch; do	# repairs; each says what for and from where
+	case $COMMIT in ef1f51b*) for f in "$HERE/patches/$T"/*.patch; do		# our own repairs; each says what for
 		[ ! -e "$f" ] || patch -d "$D" -p1 -s -F0 < "$f"
 	done ;; esac
 	F="-nostdinc -isystem $(${C}gcc -print-file-name=include) -I$D -I$B/inc/mac80211-backport/uapi -I$B/inc/mac80211-backport -I$B/inc/mac80211/uapi -I$B/inc/mac80211"
