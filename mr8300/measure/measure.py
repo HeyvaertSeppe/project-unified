@@ -69,6 +69,7 @@ def station(dev):
         elif queue and len(f) == len(queue) and f[0].isdigit():
             for name, x in zip(queue[1:], f[1:]):
                 r['q ' + name] = r.get('q ' + name, 0) + int(x)
+            r['class ' + f[0]] = int(f[-1])
         elif queue and f:
             queue = None
     return r
@@ -165,7 +166,7 @@ def main():
     g = lambda k: u.get(k, 0) - s.get(k, 0)
     print('to the access point: %d frames, tried again %d, lost %d (%.3f %%); queue: dropped %d, marked %d, too full %d' % (
         g('tx packets'), g('tx retries'), g('tx failed'), 100 * g('tx failed') / max(1, g('tx packets')), g('q drops'), g('q marks'), g('q overlmt')))
-    print('waiting in the queue: %s packets' % ' '.join(map(str, waiting)))
+    print('waiting in the queue: %s packets; class 0 is normal: %s' % (' '.join(map(str, waiting)), ', '.join('%s: %d' % (k[6:], g(k)) for k in u if k.startswith('class ') and g(k))))
     print('since it came: %d frames, tried again %d, lost %d, dropped %d' % (u.get('tx packets', 0), u.get('tx retries', 0), u.get('tx failed', 0), u.get('q drops', 0)))
     print('signal %s; out %s; in %s' % (re.sub(r'\s+', ' ', u.get('signal', '?')), u.get('tx bitrate', '?'), u.get('rx bitrate', '?')))
     x, y = a['survey'], b['survey']
