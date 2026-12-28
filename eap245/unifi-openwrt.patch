@@ -6089,10 +6089,10 @@ index 0000000..a6eb475
 +}
 diff --git a/internal/openwrt/strong.go b/internal/openwrt/strong.go
 new file mode 100644
-index 0000000..09cf005
+index 0000000..b72529e
 --- /dev/null
 +++ b/internal/openwrt/strong.go
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,162 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package openwrt
@@ -6112,6 +6112,7 @@ index 0000000..09cf005
 +	Channel int
 +	DBm     float64
 +	Radar   bool // to be listened to for a minute first
++	Barred  bool // radar was heard there less than half an hour ago
 +}
 +
 +// ChannelPowers reads them for a wifi-device's phy.
@@ -6149,6 +6150,8 @@ index 0000000..09cf005
 +			fmt.Sscanf(v, "%f", &c.DBm)
 +		} else if strings.HasPrefix(line, "Radar detection") {
 +			c.Radar = true
++		} else if strings.HasPrefix(line, "DFS state: unavailable") {
++			c.Barred = true
 +		} else if strings.HasPrefix(line, "No IR") {
 +			res, in = res[:len(res)-1], false
 +		}
@@ -6225,6 +6228,7 @@ index 0000000..09cf005
 +	Channel int     `json:"channel"` // its first one
 +	DBm     float64 `json:"dbm"`     // allowed over the whole width
 +	Radar   bool    `json:"radar"`   // a minute of listening first
++	Barred  bool    `json:"-"`       // not now: hostapd would take just any other one
 +}
 +
 +// ChannelOptions reads them from "iw phy ... channels", the lowest first. 116 to
@@ -6238,7 +6242,9 @@ index 0000000..09cf005
 +		}
 +		o := ChannelOption{Channel: c.Channel, DBm: power[c.Channel]}
 +		for _, x := range chans {
-+			o.Radar = o.Radar || x.Radar && SameBlock(x.Channel, c.Channel)
++			if SameBlock(x.Channel, c.Channel) {
++				o.Radar, o.Barred = o.Radar || x.Radar, o.Barred || x.Barred
++			}
 +		}
 +		all = append(all, o)
 +	}
@@ -8915,10 +8921,10 @@ index 0000000..6d35aa8
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..b0d20f7
+index 0000000..a568dbb
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,801 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -9151,7 +9157,7 @@ index 0000000..b0d20f7
 +     <div id="best" hidden>
 +      <h2>The mesh to your router</h2>
 +      <p class="soft" id="mbtext"></p>
-+      <div class="scroll" id="mbtable"><table><thead><tr><th>Channel<th>Allowed<th>Signal<th>Download<th>Upload</tr></thead><tbody id="mbsides"></tbody></table></div>
++      <div class="scroll" id="mbtable"><table><thead><tr><th>Channel<th>Allowed<br>dBm<th>Signal<br>dBm<th>Down<br>Mbps<th>Up<br>Mbps<th>Lost<br>%</tr></thead><tbody id="mbsides"></tbody></table></div>
 +      <p id="mbsaid" role="status"></p>
 +      <p class="note bad" id="mberr" role="alert" hidden></p>
 +      <div class="row"><button id="mbgo">Find the best channel</button><button class="quiet" id="mbauto" hidden>Take any channel</button><button class="quiet" id="mbnight"></button></div>
@@ -9186,6 +9192,7 @@ index 0000000..b0d20f7
 +     <svg class="trace" id="strace" viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden="true"><polyline id="tdown"/><polyline id="tup"/></svg>
 +     <div class="bar" id="sbar"><i></i></div>
 +     <p class="soft" id="ssays" role="status"></p>
++     <p class="soft" id="slost" hidden></p>
 +     <p class="note bad" id="sbad" role="alert" hidden></p>
 +     <div class="row"><button id="sgo2">Start</button><button class="quiet" id="sgo3" hidden>Only to your router</button></div>
 +     <p class="soft foot" id="smesh" hidden>"Only to your router" leaves the internet out. So it shows how fast the mesh or the cable between the two is.</p>
@@ -9482,6 +9489,15 @@ index 0000000..b0d20f7
 +let sline={down:[],up:[]},stimer=0
 +// which of the two was the limit: one core that is full is enough
 +const busy=r=>(r.cpu>=93?' The processor of this device was fully busy: the line itself can be faster.':r.there>=93?' One core of your router was fully busy: that was the limit.':'')+(r.cpu||r.there?' Busiest core: '+[r.cpu&&'this device '+r.cpu+'%',r.there&&'your router '+r.there+'%'].filter(x=>x).join(', ')+'.':'')
++// where packets got lost: the router counts those that it sent, and this device those that came
++const lost=r=>{
++ let t=''
++ if(r.told){const l=[[r.gone,'got lost in the air'],[r.queue,'waited too long for the mesh and were dropped'],[r.full,'got lost inside your router']].filter(x=>x[0]).map(x=>x[0].toLocaleString()+' '+x[1])
++  t='Of '+r.sent.toLocaleString()+' packets from your router, '+(l.length?l.join(', '):'none got lost in the air')+'.'}
++ if(r.late>=.05)t+=' '+r.late.toFixed(1)+'% came while one before them was missing.'
++ if(r.to||!r.told||r.cpu>=93||r.there>=93)return t
++ const few=r.sent/5e4
++ return t+(r.gone+r.full>few?' After each lost packet a download from far away is slower for a while, so this held it back.':r.queue>few?' So the mesh was full: that was the limit.':r.late>=.05?' What was missing got lost before the mesh: in your router, your modem or on the internet.':'')}
 +const mbit=x=>x>=100?Math.round(x):x>=10?x.toFixed(1):x.toFixed(2)
 +async function measure(data){
 + clearTimeout(stimer)
@@ -9500,6 +9516,7 @@ index 0000000..b0d20f7
 + $('#sbar').hidden=!on;$('#sbar i').style.width=r.percent+'%'
 + const via={air:'over the mesh',cable:'over port 1, so not over the mesh',other:'over the other cable of your switch, so not over the mesh',both:'first over one way and then over another, for the mesh came or went meanwhile'}[r.way]
 + $('#ssays').textContent=on?{ping:r.to?'Asking your router':'Asking the server',wait:'The connection fell away. Waiting for it',down:'Downloading',up:'Uploading'}[on]:r.time&&!r.error?'Tested on '+day(r.time*1000)+(r.to?', only to your router':', to the internet')+(via?', '+via:'')+'. It used '+Math.round(r.used/1e6)+' MB.'+(r.dropped?' The connection fell away for a moment during the test.':'')+busy(r):''
++ const gone=on||!r.time||r.error?'':lost(r);$('#slost').textContent=gone;$('#slost').hidden=!gone
 + $('#sgo3').hidden=$('#smesh').hidden=!r.router;$('#sgo3').disabled=!!on
 + $('#sbad').hidden=!r.error||r.error=='Stopped.';$('#sbad').textContent=r.error
 + $('#sgo2').textContent=on?'Stop':r.time?'Test again':'Start';$('#sgo2').dataset.on=on||''
@@ -9601,12 +9618,12 @@ index 0000000..b0d20f7
 + if(best.busy)return
 + best.busy=true;let doing=''
 + try{
-+  const m=await api('meshbest'),l=m.last,o=m.offers||[],did=l.sides||[],mb=x=>x?(x<10?x.toFixed(1):Math.round(x))+' Mbps':''
++  const m=await api('meshbest'),l=m.last,o=m.offers||[],did=l.sides||[],mb=x=>x?x<10?x.toFixed(1):Math.round(x):''
 +  doing=l.doing;best.two=m.on&&(o.length>1||!!doing)
 +  $('#best').hidden=!m.on||!(o.length||doing)
 +  if(m.on&&(o.length||doing)){
-+   $('#mbtext').textContent='The button measures every channel that your router can use for the mesh, and keeps the fastest on both sides, also when UniFi has set another one. With a Linksys MR8300 before 1.0.19 it only compares the two channels of now. '+(m.night?'It also does this by itself, between 3 and 5 at night: once a week, or when the mesh has become slower.':'It does not do this by itself.')
-+   $('#mbsides').replaceChildren(...(did.length?did:o).map(x=>{const e=el('tr'),q=o.find(y=>y.channel==x.channel)||{},on=!doing&&q.group&&q.group==m.now;e.append(el('td',x.channel+(on?', in use':'')),el('td',x.allowed?Math.round(x.allowed)+' dBm':'Unknown'),el('td',x.signal||q.signal?(x.signal||q.signal)+' dBm':''),el('td',x.error?'Failed':mb(x.down)),el('td',x.error?'':mb(x.up)));return e}))
++   $('#mbtext').textContent='The button measures every channel that your router can use for the mesh, and keeps the fastest on both sides, also when UniFi has set another one. A channel that loses packets counts for less, for the internet is slower after each one. With a Linksys MR8300 before 1.0.19 it only compares the two channels of now. '+(m.night?'It also does this by itself, between 3 and 5 at night: once a week, after an update, or when the mesh has become slower.':'It does not do this by itself.')
++   $('#mbsides').replaceChildren(...(did.length?did:o).map(x=>{const e=el('tr'),q=o.find(y=>y.channel==x.channel)||{},on=!doing&&q.group&&q.group==m.now;e.append(el('td',x.channel+(on?', in use':'')),el('td',x.allowed?Math.round(x.allowed):''),el('td',x.signal||q.signal||''),el('td',x.error?'Failed':mb(x.down)),el('td',x.error?'':mb(x.up)),el('td',!x.sent||x.error?'':x.gone?(100*x.gone/x.sent).toFixed(3):'0'));e.firstChild.style.whiteSpace='normal';return e}))
 +   if(!doing){
 +    const c=g=>(o.find(x=>x.group==g)||{}).channel||''
 +    $('#mbsaid').textContent=l.error?l.error:
@@ -9711,10 +9728,10 @@ index 0000000..b0d20f7
 +</html>
 diff --git a/internal/webui/meshbest.go b/internal/webui/meshbest.go
 new file mode 100644
-index 0000000..7fa946e
+index 0000000..d0f62e5
 --- /dev/null
 +++ b/internal/webui/meshbest.go
-@@ -0,0 +1,549 @@
+@@ -0,0 +1,561 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -9751,6 +9768,8 @@ index 0000000..7fa946e
 +	Allowed float64 `json:"allowed"` // dBm
 +	Down    float64 `json:"down"`    // measured, Mbps
 +	Up      float64 `json:"up"`
++	Sent    int64   `json:"sent"` // packets that the router sent meanwhile, when it tells
++	Gone    int64   `json:"gone"` // and those of them that were lost for good
 +	Error   string  `json:"error"`
 +	width   int
 +}
@@ -9773,8 +9792,9 @@ index 0000000..7fa946e
 +	hear func(iface, group string)
 +	ask  func(meshAsk) ([]meshRadio, error)
 +
-+	hearAll func(iface string)
-+	test    func(ctx context.Context, host string) (d, u float64, why string) // for the tests
++	sent, gone int64 // packets of the last test, as the router tells
++	hearAll    func(iface string)
++	test       func(ctx context.Context, host string) (d, u float64, why string) // for the tests
 +}
 +
 +func (b *best) set(f func(*meshBest)) { b.mu.Lock(); f(&b.r); b.mu.Unlock() }
@@ -10060,6 +10080,7 @@ index 0000000..7fa946e
 +		at[x.Group] = x.Channel
 +		say(percent+40/len(sides), "Measuring channel %d", x.Channel)
 +		x.Down, x.Up, x.Error = s.bestTest(ctx, host)
++		x.Sent, x.Gone = b.sent, b.gone
 +		_, id, ch := s.meshLink()
 +		if x.Error == "" && (id == "" || openwrt.Group(ch) != x.Group) {
 +			x.Error = "The connection fell away during the test."
@@ -10120,7 +10141,7 @@ index 0000000..7fa946e
 +			return
 +		}
 +	}
-+	if err := s.setUCI(bestKey, fmt.Sprintf("%d %d", time.Now().Unix(), int(score(w)))); err != nil {
++	if err := s.setUCI(bestKey, fmt.Sprintf("%d %d %s", time.Now().Unix(), int(score(w)), s.Version())); err != nil {
 +		log.Printf("WEB: %v", err)
 +	}
 +	b.set(func(r *meshBest) { r.Channel = w.Channel })
@@ -10129,7 +10150,7 @@ index 0000000..7fa946e
 +
 +const (
 +	tooWeak = 10                             // dB: a channel with so much less power than another one is not tried
-+	bestKey = "unifi-openwrt.main.meshbest"  // when it was measured, and how fast it was
++	bestKey = "unifi-openwrt.main.meshbest"  // when it was measured, how fast it was, and with which version
 +	autoKey = "unifi-openwrt.main.meshnight" // "0": not by itself in the night
 +)
 +
@@ -10169,12 +10190,18 @@ index 0000000..7fa946e
 +	return false
 +}
 +
-+// score: a direction that hardly works counts heavily, whatever the other one does.
++// score: a direction that hardly works counts heavily, whatever the other one does. And a packet that is lost for good hardly slows
++// down a test to the router, 3 ms away, but it does a download from the internet: so no more counts than what four connections to
++// something 40 ms away can do with such a loss (the formula of Mathis and others, 1997).
 +func score(m meshSide) float64 {
 +	if m.Error != "" {
 +		return 0
 +	}
-+	return math.Sqrt(m.Down * m.Up)
++	down := m.Down
++	if m.Gone > 0 && m.Sent > 0 {
++		down = min(down, 1.4/math.Sqrt(float64(m.Gone)/float64(m.Sent)))
++	}
++	return math.Sqrt(down * m.Up)
 +}
 +
 +// bestOf: the fastest one, or a stronger one that is hardly slower, for it reaches further. -1 = none worked.
@@ -10193,7 +10220,8 @@ index 0000000..7fa946e
 +}
 +
 +// nightly looks at the mesh of a bridge between 3 and 5 o'clock: is it as fast as when the channels were measured? When it is
-+// not, or after a week, it measures them again: what the neighbours use changes.
++// not, or after a week, it measures them again: what the neighbours use changes. Also after an update: when the processor was the
++// limit, all channels were as fast.
 +func (s *Server) nightly() {
 +	host := s.routerHost()
 +	if s.uci(autoKey) == "0" || host == "" || s.best.busy() || s.speed.state().Doing != "" {
@@ -10202,16 +10230,16 @@ index 0000000..7fa946e
 +	if way, _, _ := strings.Cut(s.read("/var/run/unifi-bridge"), " "); way != "air" {
 +		return
 +	}
-+	at, was, _ := strings.Cut(s.uci(bestKey), " ")
-+	t, _ := strconv.ParseInt(at, 10, 64)
-+	v, _ := strconv.ParseFloat(was, 64)
-+	if age := time.Now().Unix() - t; age >= 0 && age < 7*86400 && v > 0 {
++	var t, v int64
++	var version string
++	fmt.Sscan(s.uci(bestKey), &t, &v, &version)
++	if age := time.Now().Unix() - t; age >= 0 && age < 7*86400 && v > 0 && version == s.Version() {
 +		var m meshSide
 +		m.Down, m.Up, m.Error = s.bestTest(context.Background(), host)
-+		if score(m) >= 0.75*v {
++		if score(m) >= 0.75*float64(v) {
 +			return
 +		}
-+		log.Printf("WEB: the mesh was %.0f Mbps when its channels were measured, and is %.0f now: measuring again", v, score(m))
++		log.Printf("WEB: the mesh was %d Mbps when its channels were measured, and is %.0f now: measuring again", v, score(m))
 +	}
 +	ok := false
 +	s.best.set(func(r *meshBest) {
@@ -10259,17 +10287,18 @@ index 0000000..7fa946e
 +	}
 +	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 +	defer cancel()
-+	t := &speed{host: host, warm: 2 * time.Second, count: 5 * time.Second, pause: 2 * time.Second, r: speedResult{Doing: "ping", To: "router"}}
++	t := &speed{host: host, warm: 2 * time.Second, count: 5 * time.Second, pause: 2 * time.Second, r: speedResult{Doing: "ping", To: "router"}, there: s.routerLook()}
 +	t.run(ctx, func() cores { return busyTime(s.read("/proc/stat")) })
 +	r := t.state()
++	s.best.sent, s.best.gone = r.Sent, r.Gone
 +	return r.Down, r.Up, r.Error
 +}
 diff --git a/internal/webui/meshbest_test.go b/internal/webui/meshbest_test.go
 new file mode 100644
-index 0000000..4b42840
+index 0000000..b4a7460
 --- /dev/null
 +++ b/internal/webui/meshbest_test.go
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,133 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -10388,12 +10417,27 @@ index 0000000..4b42840
 +		t.Error(w.Code, w.Body, state())
 +	}
 +}
++
++// A channel that is a little faster to the router, but loses packets for good, is slower to the internet.
++func TestScoreCountsLoss(t *testing.T) {
++	a := meshSide{Group: "high", Channel: 100, Allowed: 26, Down: 440, Up: 90, Sent: 180000, Gone: 40}
++	b := meshSide{Group: "low", Channel: 36, Allowed: 23, Down: 400, Up: 90, Sent: 170000, Gone: 1}
++	if bestOf([]meshSide{a, b}) != 1 {
++		t.Fatal(score(a), score(b))
++	}
++	if a.Gone = 1; bestOf([]meshSide{a, b}) != 0 {
++		t.Fatal(score(a), score(b))
++	}
++	if a.Sent, a.Gone = 0, 0; score(a) != score(meshSide{Down: 440, Up: 90}) { // a router that does not tell
++		t.Fatal(score(a))
++	}
++}
 diff --git a/internal/webui/meshchan.go b/internal/webui/meshchan.go
 new file mode 100644
-index 0000000..31f3899
+index 0000000..8165ed5
 --- /dev/null
 +++ b/internal/webui/meshchan.go
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,474 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -10507,8 +10551,9 @@ index 0000000..31f3899
 +			continue
 +		}
 +		r.Group = cmp.Or(openwrt.Group(x.Channel), openwrt.Group(r.Options[0].Channel))
-+		r.Options = slices.DeleteFunc(r.Options, func(o openwrt.ChannelOption) bool { return openwrt.Group(o.Channel) != r.Group }) // a radio for all of 5 GHz stays in its part
-+		for i, o := range r.Options {                                                                                               // the first of the four is as good as another one: no change for that alone
++		// a radio for all of 5 GHz stays in its part, and where radar was heard nobody may send for half an hour
++		r.Options = slices.DeleteFunc(r.Options, func(o openwrt.ChannelOption) bool { return o.Barred || openwrt.Group(o.Channel) != r.Group })
++		for i, o := range r.Options { // the first of the four is as good as another one: no change for that alone
 +			if x.Channel > 0 && openwrt.SameBlock(o.Channel, x.Channel) {
 +				r.Options[i].Channel = x.Channel
 +			}
@@ -10652,7 +10697,43 @@ index 0000000..31f3899
 +		return err
 +	}
 +	log.Printf("WEB: the access point on the mesh asks for channel %d on %s, to measure it", channel, r.Section)
-+	return s.setUCI(chanKey+r.Section, r.country+" "+strconv.Itoa(channel))
++	if err := s.setUCI(chanKey+r.Section, r.country+" "+strconv.Itoa(channel)); err != nil {
++		return err
++	}
++	if s.strayed(r, channel) {
++		go s.startRadio(r)
++	}
++	return nil
++}
++
++// strayed: the radio is set to this channel already, but it is on another one. After radar hostapd goes to a
++// channel without it, and stays there also when the half hour is over in which the former one may not be used.
++func (s *Server) strayed(r meshRadio, channel int) bool {
++	set, _ := strconv.Atoi(s.uci("wireless." + r.Section + ".channel"))
++	return r.Channel > 0 && openwrt.SameBlock(set, channel) && !openwrt.SameBlock(r.Channel, channel)
++}
++
++func (s *Server) startRadio(r meshRadio) {
++	log.Printf("WEB: %s is on channel %d after radar: it starts again on the one that it is set to", r.Section, r.Channel)
++	if out, err := s.Run("wifi", "up", r.Section); err != nil { // that is down first
++		log.Printf("WEB: wifi up %s: %v: %s", r.Section, err, out)
++	}
++}
++
++// tendRadar brings such a radio back in the night: its Wi-Fi is away for the minute of listening. false: not all of them yet, for the
++// half hour is not over. To start it again before that is worse than to wait: hostapd then takes any other channel.
++func (s *Server) tendRadar() bool {
++	done := true
++	for _, r := range s.meshRadios() {
++		if set, _ := strconv.Atoi(s.uci("wireless." + r.Section + ".channel")); set == 0 || !s.strayed(r, set) {
++			continue
++		} else if slices.ContainsFunc(r.Options, func(o openwrt.ChannelOption) bool { return openwrt.SameBlock(o.Channel, set) }) {
++			s.startRadio(r)
++		} else {
++			done = false
++		}
++	}
++	return done
 +}
 +
 +func (s *Server) chansBack() (err error) {
@@ -10833,10 +10914,10 @@ index 0000000..31f3899
 +}
 diff --git a/internal/webui/meshchan_test.go b/internal/webui/meshchan_test.go
 new file mode 100644
-index 0000000..6637130
+index 0000000..fc88922
 --- /dev/null
 +++ b/internal/webui/meshchan_test.go
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,329 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -11089,12 +11170,89 @@ index 0000000..6637130
 +		}
 +	}
 +}
++
++// After radar a radio is on another channel than it is set to, and only a new start of the radio brings it back.
++func TestMeshAfterRadar(t *testing.T) {
++	r := routerFor(t)
++	r.opt[chanKey+"radio1"] = "BE 52"
++	r.opt["wireless.radio1.channel"], r.opt["wireless.radio2.channel"] = "52", "104"
++	on := 36
++	r.Snapshot = func() (*openwrt.Snapshot, error) {
++		r.mu.Lock()
++		defer r.mu.Unlock()
++		return &openwrt.Snapshot{Radios: []openwrt.Radio{{Band: "na", Phy: "phy1", Section: "radio1", Channel: on, Width: 80},
++			{Band: "na", Phy: "phy2", Section: "radio2", Channel: 100, Width: 80}}}, nil // 100 and 104 are the same 80 MHz
++	}
++	started := make(chan string, 9)
++	run := r.Run
++	r.Run = func(n string, a ...string) ([]byte, error) {
++		if n == "wifi" {
++			r.mu.Lock()
++			on = 52
++			r.snapAt = time.Time{}
++			r.mu.Unlock()
++			started <- strings.Join(a, " ")
++		}
++		return run(n, a...)
++	}
++	_, ask := r.ask(t, "secret of the mesh")
++	if _, err := ask(meshAsk{Do: "set", Section: "radio2", Channel: 100}); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := ask(meshAsk{Do: "set", Section: "radio1", Channel: 52}); err != nil {
++		t.Fatal(err)
++	}
++	select {
++	case x := <-started:
++		if x != "up radio1" {
++			t.Error(x)
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("it stays on 36")
++	}
++	if ask(meshAsk{Do: "set", Section: "radio1", Channel: 52}); len(started) != 0 {
++		t.Error("it is there already")
++	}
++	if !r.tendRadar() || len(started) != 0 {
++		t.Error("nothing to bring back")
++	}
++	free := europe["phy1"]
++	defer func() { europe["phy1"] = free }()
++	r.mu.Lock()
++	on, r.snapAt = 36, time.Time{}
++	europe["phy1"] = strings.Replace(free, "	* 5280 MHz [56]", "	  DFS state: unavailable (for 100 sec)\n	* 5280 MHz [56]", 1)
++	r.mu.Unlock()
++	if europe["phy1"] == free {
++		t.Fatal("no channel 56")
++	}
++	if r.tendRadar() || len(started) != 0 {
++		t.Error("radar was there a moment ago")
++	}
++	if _, err := ask(meshAsk{Do: "set", Section: "radio1", Channel: 52}); err == nil || len(started) != 0 {
++		t.Error("asked for: ", err)
++	}
++	if all, err := ask(meshAsk{Do: "list"}); err != nil || len(all) != 2 || len(all[0].Options) != 1 {
++		t.Error(err, all)
++	}
++	r.mu.Lock()
++	r.snapAt, europe["phy1"] = time.Time{}, free
++	r.mu.Unlock()
++	if !r.tendRadar() || len(started) != 1 || <-started != "up radio1" {
++		t.Error("it stays there for the whole night")
++	}
++	r.mu.Lock()
++	on, r.snapAt, r.opt["wireless.radio1.channel"] = 36, time.Time{}, "auto" // any channel is right
++	r.mu.Unlock()
++	if !r.tendRadar() || len(started) != 0 {
++		t.Error("automatic")
++	}
++}
 diff --git a/internal/webui/parentbest.go b/internal/webui/parentbest.go
 new file mode 100644
-index 0000000..5f01508
+index 0000000..99f65ef
 --- /dev/null
 +++ b/internal/webui/parentbest.go
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,376 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -11432,10 +11590,13 @@ index 0000000..5f01508
 +// point has come on the mesh, and in the night (3 to 5 o'clock) when there is a new one.
 +// For a bridge it looks after the channels, and for a router after those that were tried.
 +func (s *Server) Tend() {
-+	linked, heard, night := 0, -1, -1
++	linked, heard, night, radar := 0, -1, -1, -1
 +	for {
 +		time.Sleep(time.Minute)
 +		s.tendTry()
++		if t := time.Now(); radar != t.YearDay() && t.Hour() == 2 && s.tendRadar() { // an hour before a bridge on the mesh measures
++			radar = t.YearDay()
++		}
 +		if s.uci("unifi-openwrt.main.bridge") == "1" {
 +			if day := time.Now().YearDay(); night != day && s.night() {
 +				night = day
@@ -11916,10 +12077,10 @@ index 0000000..79e6a66
 +}
 diff --git a/internal/webui/speed.go b/internal/webui/speed.go
 new file mode 100644
-index 0000000..80e8b78
+index 0000000..a1b8844
 --- /dev/null
 +++ b/internal/webui/speed.go
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,563 @@
 +package webui
 +
 +import (
@@ -11962,6 +12123,12 @@ index 0000000..80e8b78
 +	Up      float64 `json:"up"`
 +	CPU     int     `json:"cpu"`   // the busiest core of this device over the whole of a direction, in percent
 +	There   int     `json:"there"` // and that of the router, when it tells
++	Late    float64 `json:"late"`  // of the download, in percent: packets that came while one before them was missing
++	Told    bool    `json:"told"`  // the router told what became of the packets of the download:
++	Sent    int64   `json:"sent"`  // how many it sent over the mesh,
++	Gone    int64   `json:"gone"`  // were lost in the air,
++	Queue   int64   `json:"queue"` // were dropped as the queue for the mesh was long,
++	Full    int64   `json:"full"`  // were lost between its cores
 +	Used    int64   `json:"used"`  // bytes
 +	Time    int64   `json:"time"`  // when it was ready
 +	Error   string  `json:"error"`
@@ -11980,8 +12147,9 @@ index 0000000..80e8b78
 +	warm, count time.Duration // not counted, and counted
 +	pause       time.Duration // before it is tried again
 +	way         func() string
-+	reach       func() bool                 // the router answers
-+	there       func(context.Context) cores // what the cores of the router did
++	reach       func() bool                   // the router answers
++	there       func(context.Context) wayLook // what the router did
++	conns       []*lightConn                  // of the test that goes on
 +
 +	router   bool
 +	routerAt time.Time
@@ -12078,7 +12246,7 @@ index 0000000..80e8b78
 +				}
 +				return w
 +			}
-+			t.reach, t.there = s.reaches, s.routerCores()
++			t.reach, t.there = s.reaches, s.routerLook()
 +			go func() { defer cancel(); t.run(ctx, func() cores { return busyTime(s.read("/proc/stat")) }) }()
 +		}
 +		t.mu.Unlock()
@@ -12129,15 +12297,15 @@ index 0000000..80e8b78
 +	return most
 +}
 +
-+// routerCores asks a router with this software for its cores.
-+func (s *Server) routerCores() func(context.Context) cores {
++// routerLook asks a router with this software what it did.
++func (s *Server) routerLook() func(context.Context) wayLook {
 +	host := s.routerHost()
 +	if host == "" {
 +		return nil
 +	}
 +	c := &http.Client{Timeout: 2 * time.Second}
-+	return func(ctx context.Context) (x cores) {
-+		if a, err := ask(ctx, c, "GET", host+"cores", nil, 0); err == nil {
++	return func(ctx context.Context) (x wayLook) {
++		if a, err := ask(ctx, c, "GET", host+"cores?all", nil, 0); err == nil {
 +			defer a.Body.Close()
 +			json.NewDecoder(io.LimitReader(a.Body, 4096)).Decode(&x)
 +		}
@@ -12167,16 +12335,31 @@ index 0000000..80e8b78
 +			if err != nil {
 +				return nil, err
 +			}
-+			return light(c), nil
++			c = light(c)
++			if x, ok := c.(*lightConn); ok {
++				t.mu.Lock()
++				t.conns = append(t.conns, x)
++				t.mu.Unlock()
++			}
++			return c, nil
 +		}}
++	t.mu.Lock()
++	t.conns = nil
++	t.mu.Unlock()
 +	defer tr.CloseIdleConnections()
 +	c := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 +
 +	once := func() error {
-+		t.set(func(r *speedResult) { r.Doing, r.Percent, r.Now, r.Down, r.Up = "ping", 0, 0, 0, 0 })
++		t.set(func(r *speedResult) {
++			r.Doing, r.Percent, r.Now, r.Down, r.Up, r.Late, r.Told, r.Sent, r.Gone, r.Queue, r.Full = "ping", 0, 0, 0, 0, 0, false, 0, 0, 0, 0
++		})
 +		ms, err := t.ping(ctx, c, host)
 +		if err != nil {
 +			return err
++		}
++		// The server thinks for some 25 ms before it answers. That is no delay of the line: the kernel knows better.
++		if d := float64(t.told().rtt.Microseconds()) / 1000; d > 0 {
++			ms = min(ms, d)
 +		}
 +		t.set(func(r *speedResult) { r.Ping, r.Doing = ms, "down" })
 +		down, err := t.measure(ctx, warm, count, pause, 0, cpu, func(ctx context.Context, n *atomic.Int64) error { return get(ctx, c, host, n) })
@@ -12225,7 +12408,8 @@ index 0000000..80e8b78
 +			return
 +		}
 +		r.Percent = 100
-+		log.Printf("WEB: speed test: %.1f Mbps down, %.1f Mbps up, %.0f ms, processor %d%%, of the router %d%% %s %s", r.Down, r.Up, r.Ping, r.CPU, r.There, r.To, r.Way)
++		log.Printf("WEB: speed test: %.1f Mbps down, %.1f Mbps up, %.0f ms, processor %d%%, of the router %d%%, late %.2f%%, of %d packets %d lost in the air, %d in the queue, %d in the router %s %s",
++			r.Down, r.Up, r.Ping, r.CPU, r.There, r.Late, r.Sent, r.Gone, r.Queue, r.Full, r.To, r.Way)
 +	})
 +}
 +
@@ -12386,18 +12570,31 @@ index 0000000..80e8b78
 +	var n0, was int64
 +	then, moved := began, began
 +	var c0 cores
-+	there := make(chan cores, 1)
-+	// How busy both sides were, while the lines still work.
++	var told0 tcpTold
++	there := make(chan wayLook, 1)
++	// How busy both sides were and what got lost, while the lines still work.
 +	load := func() {
-+		here, that := cpu().busiest(c0), 0
++		here, told := cpu().busiest(c0), t.told()
++		var x, y wayLook
 +		if t.there != nil {
 +			select {
-+			case x := <-there:
-+				that = t.there(ctx).busiest(x)
++			case x = <-there:
++				y = t.there(ctx)
 +			default: // the first question has no answer yet
 +			}
 +		}
-+		t.set(func(r *speedResult) { r.CPU, r.There = max(r.CPU, here), max(r.There, that) })
++		t.set(func(r *speedResult) {
++			r.CPU, r.There = max(r.CPU, here), max(r.There, y.Cores.busiest(x.Cores))
++			if from > 0 { // the rest is about the download
++				return
++			}
++			if n := told.segs - told0.segs; n > 0 {
++				r.Late = 100 * float64(max(0, told.late-told0.late)) / float64(n)
++			}
++			if x.Told && y.Told && y.Sent > x.Sent {
++				r.Told, r.Sent, r.Gone, r.Queue, r.Full = true, y.Sent-x.Sent, max(0, y.Gone-x.Gone), max(0, y.Queue-x.Queue), max(0, y.Full-x.Full)
++			}
++		})
 +	}
 +	tick := time.NewTicker(max(count/20, 10*time.Millisecond))
 +	defer tick.Stop()
@@ -12416,7 +12613,7 @@ index 0000000..80e8b78
 +			now, all := time.Now(), n.Load()
 +			rate := mbps(all-was, now.Sub(then))
 +			if at0.IsZero() && now.Sub(began) >= warm {
-+				at0, n0, c0 = now, all, cpu()
++				at0, n0, c0, told0 = now, all, cpu(), t.told()
 +				if t.there != nil {
 +					go func() { there <- t.there(ctx) }()
 +				}
@@ -12449,10 +12646,10 @@ index 0000000..80e8b78
 +}
 diff --git a/internal/webui/speed_test.go b/internal/webui/speed_test.go
 new file mode 100644
-index 0000000..2a9372a
+index 0000000..e9630d1
 --- /dev/null
 +++ b/internal/webui/speed_test.go
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,282 @@
 +package webui
 +
 +import (
@@ -12643,11 +12840,21 @@ index 0000000..2a9372a
 +		os.WriteFile(s.Root+"/proc/stat", []byte(fmt.Sprintf("cpu 0\ncpu0 0 0 0 %d 0 0 %d 0 0 0\ncpu1 0 0 0 %d 0 0 0 0 0 0\n", i, b, i+b)), 0o644)
 +	}
 +	stat(0, 0)
-+	c := func(ctx context.Context) (x cores) {
-+		a, err := ask(ctx, http.DefaultClient, "GET", h.URL+"/speed/cores", nil, 0)
++	os.MkdirAll(s.Root+"/sys/class/net/phy1-ap4.sta1", 0o755)
++	s.Run = func(name string, a ...string) ([]byte, error) {
++		k := n.Load()
++		if name != "iw" || strings.Join(a, " ") != "dev phy1-ap4.sta1 station dump -v" {
++			t.Error(name, a)
++		}
++		os.MkdirAll(s.Root+"/proc/net", 0o755)
++		os.WriteFile(s.Root+"/proc/net/softnet_stat", []byte(fmt.Sprintf("00357621 %08x 00000001\n001dae46 00000000 00000001\n", k*18)), 0o644)
++		return []byte(fmt.Sprintf(iwDump, 1000+k*200000, 5+k*7, 5+k*7, k*3)), nil
++	}
++	c := func(ctx context.Context) (x wayLook) {
++		a, err := ask(ctx, http.DefaultClient, "GET", h.URL+"/speed/cores?all", nil, 0)
 +		if err != nil {
 +			t.Error(err)
-+			return nil
++			return
 +		}
 +		defer a.Body.Close()
 +		json.NewDecoder(a.Body).Decode(&x)
@@ -12656,33 +12863,101 @@ index 0000000..2a9372a
 +		}
 +		return x
 +	}
-+	x := &speed{host: h.URL + "/speed/", there: c, pause: 200 * time.Millisecond, warm: 200 * time.Millisecond, count: 600 * time.Millisecond}
++	// Here the data that a test may use is gone at once, so it ends after a quarter of the time. That is longer than an answer of the router is kept.
++	x := &speed{host: h.URL + "/speed/", there: c, pause: 200 * time.Millisecond, warm: 200 * time.Millisecond, count: 1600 * time.Millisecond}
 +	x.run(context.Background(), func() cores { return nil })
-+	if r := x.state(); r.Error != "" || r.There != 96 {
++	if r := x.state(); r.Error != "" || r.There != 96 || !r.Told || r.Sent != 200000 || r.Gone != 7 || r.Queue != 3 || r.Full != 18 || r.Late > 5 {
 +		t.Fatalf("%+v", r)
++	}
++	// a router of before tells only its cores
++	var old wayLook
++	a, err := http.Get(h.URL + "/speed/cores")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer a.Body.Close()
++	if err = json.NewDecoder(a.Body).Decode(&old); err != nil || len(old.Cores) != 2 || old.Told {
++		t.Fatal(err, old)
++	}
++}
++
++const iwDump = `Station 02:00:00:00:77:09 (on phy1-ap4.sta1)
++	rx packets:	87645
++	tx packets:	%d
++	tx retries:	900
++	tx failed:	%d
++	rx drop misc:	1
++	signal:  	-27 dBm
++	MSDU:
++	TID	rx	tx	tx retries	tx failed
++	0	87634	325661	900		%d
++	16	0	5	0		0
++	TXQs:
++		TID	qsz-byt	qsz-pkt	flows	drops	marks	overlmt	hashcol	tx-bytes	tx-packets
++		0	0	0	325471	%d	0	0	0	497469077		325661
++		7	0	0	2	0	0	0	0	322		2
++	DTIM period:	0
++	beacon interval:100
++`
++
++// The kernel tells of a connection how far the other side is, and how many packets came while one was missing.
++func TestTCPTold(t *testing.T) {
++	l, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer l.Close()
++	go func() {
++		c, err := l.Accept()
++		if err == nil {
++			c.Write(make([]byte, 300000))
++			time.Sleep(200 * time.Millisecond)
++			c.Close()
++		}
++	}()
++	c, err := net.Dial("tcp", l.Addr().String())
++	if err != nil {
++		t.Fatal(err)
++	}
++	x := light(c).(*lightConn)
++	if _, err = io.ReadFull(x, make([]byte, 300000)); err != nil {
++		t.Fatal(err)
++	}
++	s := &speed{conns: []*lightConn{x, x}}
++	if a, b := x.told(), s.told(); a.rtt <= 0 || a.rtt > time.Second || a.segs == 0 || a.segs > 1000 || a.late != 0 || b.segs != 2*a.segs || b.rtt != a.rtt {
++		t.Fatal(a, b)
++	}
++	c.Close()
++	if a := x.told(); a != (tcpTold{}) {
++		t.Fatal("a closed one", a)
 +	}
 +}
 diff --git a/internal/webui/speedconn.go b/internal/webui/speedconn.go
 new file mode 100644
-index 0000000..87bbfb1
+index 0000000..24b839f
 --- /dev/null
 +++ b/internal/webui/speedconn.go
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,297 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
 +
 +import (
 +	"context"
++	"encoding/binary"
++	"encoding/json"
 +	"io"
 +	"net"
 +	"net/http"
 +	"os"
++	"path/filepath"
 +	"strconv"
 +	"strings"
 +	"sync"
 +	"sync/atomic"
 +	"syscall"
++	"time"
++	"unsafe"
 +)
 +
 +// The data of a speed test are zeros that nobody needs. Copying them between
@@ -12721,6 +12996,40 @@ index 0000000..87bbfb1
 +		}
 +	}
 +	return c
++}
++
++// tcpTold: what the kernel knows of connections.
++type tcpTold struct {
++	rtt        time.Duration // the shortest way there and back
++	segs, late int64         // packets with data that came in, and those of them that came while one before them was missing
++}
++
++func (c *lightConn) told() (x tcpTold) {
++	var b [256]byte // struct tcp_info
++	n := uint32(len(b))
++	var no syscall.Errno
++	if c.raw.Control(func(fd uintptr) {
++		_, _, no = syscall.Syscall6(syscall.SYS_GETSOCKOPT, fd, syscall.IPPROTO_TCP, syscall.TCP_INFO, uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&n)), 0)
++	}) != nil || no != 0 || n < 228 {
++		return
++	}
++	at := func(i int) int64 { return int64(binary.NativeEndian.Uint32(b[i:])) }
++	return tcpTold{time.Duration(at(148)) * time.Microsecond, at(152), at(224)} // tcpi_min_rtt, _data_segs_in, _rcv_ooopack
++}
++
++// told: of all lines of the test together.
++func (t *speed) told() (sum tcpTold) {
++	t.mu.Lock()
++	all := t.conns
++	t.mu.Unlock()
++	for _, c := range all {
++		x := c.told()
++		if x.rtt > 0 && x.rtt < time.Minute && (sum.rtt == 0 || x.rtt < sum.rtt) {
++			sum.rtt = x.rtt
++		}
++		sum.segs, sum.late = sum.segs+x.segs, sum.late+x.late
++	}
++	return
 +}
 +
 +// roomy: a device with little memory lets a connection have less than a megabyte on its way. From a server
@@ -12839,11 +13148,80 @@ index 0000000..87bbfb1
 +	}
 +}
 +
-+// hasGuest: does this address answer a speed test?
-+// guestCores: what each core of this device did, so that the test can say which of the two was the limit.
-+func (s *Server) guestCores(w http.ResponseWriter, _ *http.Request) {
-+	answer(w, busyTime(s.read("/proc/stat")))
++// wayLook: what a router tells an access point behind it at the start and at the end of a test, so that the test can say what was the
++// limit. A router of before 1.0.22 has only the cores.
++type wayLook struct {
++	Cores cores `json:"cores"`
++	Told  bool  `json:"told"`  // there is an access point on the mesh:
++	Sent  int64 `json:"sent"`  // packets for it
++	Gone  int64 `json:"gone"`  // lost in the air: after all tries there was no answer
++	Queue int64 `json:"queue"` // dropped as their queue was too long
++	Full  int64 `json:"full"`  // lost between two cores of the router
 +}
++
++func (x *wayLook) UnmarshalJSON(b []byte) error {
++	if len(b) > 0 && b[0] == '[' {
++		return json.Unmarshal(b, &x.Cores)
++	}
++	type plain wayLook
++	return json.Unmarshal(b, (*plain)(x))
++}
++
++func (s *Server) guestCores(w http.ResponseWriter, r *http.Request) {
++	x := wayLook{Cores: busyTime(s.read("/proc/stat"))}
++	if !r.URL.Query().Has("all") {
++		answer(w, x.Cores)
++		return
++	}
++	s.looking.Lock() // this starts programs, and everybody at home may ask
++	defer s.looking.Unlock()
++	if time.Since(s.lookedAt) > 300*time.Millisecond {
++		s.looked, s.lookedAt = s.meshCounts(), time.Now()
++	}
++	y := s.looked
++	y.Cores = x.Cores
++	answer(w, y)
++}
++
++// meshCounts: what became of all packets for the access points on the mesh, since they are on it.
++func (s *Server) meshCounts() (x wayLook) {
++	kids, _ := filepath.Glob(s.path("/sys/class/net/*.sta*"))
++	for _, k := range kids {
++		out, err := s.Run("iw", "dev", filepath.Base(k), "station", "dump", "-v")
++		if err != nil {
++			continue
++		}
++		at := -1 // the column with the drops
++		for _, l := range strings.Split(string(out), "\n") {
++			f := strings.Fields(l)
++			switch {
++			case len(f) == 3 && f[0] == "tx" && (f[1] == "packets:" || f[1] == "failed:"):
++				n, _ := strconv.ParseInt(f[2], 10, 64)
++				if f[1] == "failed:" {
++					x.Gone += n
++				} else {
++					x.Sent, x.Told = x.Sent+n, true
++				}
++			case len(f) > 4 && f[0] == "TID" && f[4] == "drops":
++				at = 4
++			case at > 0 && len(f) > at && f[0][0] >= '0' && f[0][0] <= '9':
++				n, _ := strconv.ParseInt(f[at], 10, 64)
++				x.Queue += n
++			default:
++				at = -1
++			}
++		}
++	}
++	for _, l := range strings.Split(s.read("/proc/net/softnet_stat"), "\n") {
++		if f := strings.Fields(l); len(f) > 1 {
++			n, _ := strconv.ParseInt(f[1], 16, 64)
++			x.Full += n
++		}
++	}
++	return
++}
++
++// hasGuest: does this address answer a speed test?
 +
 +func hasGuest(ctx context.Context, c *http.Client, host string) bool {
 +	q, err := http.NewRequestWithContext(ctx, "GET", host+"down?bytes=0", nil)
@@ -13311,10 +13689,10 @@ index 0000000..f2d8d3e
 +}
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
 new file mode 100644
-index 0000000..015a858
+index 0000000..4b99567
 --- /dev/null
 +++ b/internal/webui/webui.go
-@@ -0,0 +1,1072 @@
+@@ -0,0 +1,1076 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +// Package webui is the access point's own page: what it is doing, which
@@ -13406,6 +13784,10 @@ index 0000000..015a858
 +
 +	talk   meshTalk   // with the access points on the mesh (meshchan.go)
 +	change sync.Mutex // of its channels
++
++	looking  sync.Mutex // guestCores
++	looked   wayLook
++	lookedAt time.Time
 +
 +	reachable func() bool // for the tests: does the router answer?
 +}

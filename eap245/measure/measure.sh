@@ -3,7 +3,7 @@
 # and prints it. It changes no setting; its files are in the memory, and gone afterwards.
 #   wget -qO- https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/eap245/measure/measure.sh | sh
 U=${U:-https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/eap245/measure}
-SUMS='2facb33bbd4e868b58a8b92dd679c6a39bb68087b2fafbe726adb5de55ecfc23  map.gz
+SUMS='53b0a9f67c00c88b67168ecff653168f3e3f789886d21d4a5b352e3328918ab2  map.gz
 b2c7b11ed98a2055b5ce9a7cf17c41252f1b11ed17364cc1c8dfc3215f7f5856  uowprof.ko'
 MIN=${MIN:-100}		# Mbps from which on it counts as a speed test
 D=/tmp/uowprof.d

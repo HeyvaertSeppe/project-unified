@@ -171,13 +171,16 @@ And update an MR8300 to 1.0.17: before that, a VLAN could stay away, and before 
 
 The speed test on the access point itself shows less than the mesh can do, because its small processor has to make all the traffic (the page says so when that is the limit, and shows how busy the router was too). A computer on the cable behind it gives the true figure.
 
-**Use 1.1.15 or newer for the most speed.** These access points have one processor core, which moves the data and does everything else. Older versions looked at the mesh with some 30 small programs every second, and sent a full report to UniFi every second while its page or app was open. Now it only looks at the link itself every second, the rest every half a minute or when something changes, and the reports take at most a tenth of the time. When the mesh falls away port 1 still takes over just as fast. For a test, close the UniFi page and app all the same.
+**Use 1.1.16 or newer for the most speed**, and 1.0.22 or newer on a Linksys MR8300. These access points have one processor core, which moves the data and does everything else. Older versions looked at the mesh with some 30 small programs every second, and sent a full report to UniFi every second while its page or app was open. Now it only looks at the link itself every second, the rest every half a minute or when something changes, and the reports take at most a tenth of the time. When the mesh falls away port 1 still takes over just as fast. For a test, close the UniFi page and app all the same.
 
 From 1.1.15 on each packet itself costs less too:
 
 - **No double check.** The Wi-Fi chip already proves that a frame arrived unchanged. For networks with a VLAN Linux added up every byte once more; now it does not.
 - **The tags of the VLANs** are put right by the Wi-Fi driver, and no longer by rules that every packet had to pass.
 - **[Fewer confirmations](fewer-acks/README.md).** During a fast download your computer sends thousands of small confirmations a second. Those that a later one makes needless are left out.
+- **In groups** (from 1.1.16). The Wi-Fi driver passes on the packets of one round together, not one by one.
+
+**Lost packets** (from 1.1.16). A packet that gets lost in the air for good hardly slows a test to your router, but a download from the internet goes slower for a while after it. So the Wi-Fi now tries a packet up to 50 times, [as Google does in its own routers with these chips](https://chromium.googlesource.com/chromiumos/third_party/kernel/+/11ef3e43726e9e33957badd1fe12b325a8a29919). The speed test says how many got lost and where, and the choice of the best channel counts them.
 
 A speed test always fills something, so this processor can still show 100 %. What counts is how many Mbps it does by then.
 

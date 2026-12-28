@@ -1,0 +1,42 @@
+When a radio stopped while frames were still on their way, the driver walked through a list that it changed at the same time.
+
+From Linux: 1c1a208e65a0 "wifi: ath10k: avoid IDR mutation during TX cleanup", by Jiale Yao, reviewed by Baochen Qiang and
+Rameshkumar Sundaram of Qualcomm. Not in ath10k-ct yet. Licence: ISC, as htt_tx.c.
+
+--- a/ath10k-6.18/htt_tx.c
++++ b/ath10k-6.18/htt_tx.c
+@@ -510,9 +510,8 @@
+ 	return ret;
+ }
+ 
+-static int ath10k_htt_tx_clean_up_pending(int msdu_id, void *skb, void *ctx)
++static void ath10k_htt_tx_clean_up_pending(int msdu_id, struct ath10k *ar)
+ {
+-	struct ath10k *ar = ctx;
+ 	struct ath10k_htt *htt = &ar->htt;
+ 	struct htt_tx_done tx_done = {};
+ 
+@@ -522,8 +521,6 @@
+ 	tx_done.status = HTT_TX_COMPL_STATE_DISCARD;
+ 
+ 	ath10k_txrx_tx_unref(htt, &tx_done);
+-
+-	return 0;
+ }
+ 
+ void ath10k_htt_tx_destroy(struct ath10k_htt *htt)
+@@ -540,8 +537,13 @@
+ 
+ static void ath10k_htt_flush_tx_queue(struct ath10k_htt *htt)
+ {
++	struct sk_buff *msdu;
++	int msdu_id;
++
+ 	ath10k_htc_stop_hl(htt->ar);
+-	idr_for_each(&htt->pending_tx, ath10k_htt_tx_clean_up_pending, htt->ar);
++
++	idr_for_each_entry(&htt->pending_tx, msdu, msdu_id)
++		ath10k_htt_tx_clean_up_pending(msdu_id, htt->ar);
+ }
+ 
+ void ath10k_htt_tx_stop(struct ath10k_htt *htt)
