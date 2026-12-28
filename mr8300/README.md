@@ -171,8 +171,9 @@ There from the start are the [AdGuard DNS filter](https://github.com/AdguardTeam
 makers. The Prime Video list has its version in its name; the router asks GitHub if there is a newer one, and changes to that.
 It reads rules for AdGuard Home (with exceptions, `*` and regular expressions), hosts files, and plain lists of names.
 
-- **What it cannot do:** it blocks names, not parts of a page or a video. Ads from the same address as the video stay: YouTube, for example. The Prime Video list is an experiment of its maker, partly made for the American service. It also blocks a
-  name that Prime Video uses in Europe (`atv-ps-eu.amazon.com`). Does Prime Video stop working? Press *Allow* at that name, or switch the list off.
+- **What it cannot do:** it blocks names, not parts of a page or a video. Ads from the same address as the video stay: YouTube, for example. The Prime Video list is an experiment of its maker, for America, and takes out few ads or none.
+- **Prime Video must keep playing** is on from the start: what Prime Video needs to start an episode (`atv-ps-eu.amazon.com` in Europe) and to get the video is never blocked, whatever a list says. Your own rules still go before it.
+  To block only later in the video is not possible: the video comes in pieces, from the same servers, all the time.
 - **Devices with their own DNS server**, such as many televisions, are caught as well, unless you switch that off. A device with a VPN, iCloud Private Relay or encrypted DNS goes around it; the list *HaGeZi: no DNS around it* closes most of those ways.
 - **Your internet does not depend on it:** when the ad blocker stops, all questions go straight to the ordinary DNS server of the router again.
 - What was asked is only kept in memory, and does not leave the router.

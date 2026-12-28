@@ -412,10 +412,10 @@ index 901ba34..876b148 100644
 +}
 diff --git a/internal/adblock/adblock_test.go b/internal/adblock/adblock_test.go
 new file mode 100644
-index 0000000..2405a33
+index 0000000..abc6942
 --- /dev/null
 +++ b/internal/adblock/adblock_test.go
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,479 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package adblock
@@ -537,6 +537,42 @@ index 0000000..2405a33
 +		`other.lab.example.com example.com images.example.com aavod.cdn.example dash.main.example.net api.example.com`)
 +	if l.Count != 8 || l.Skipped != 1 {
 +		t.Errorf("%d rules, %d skipped", l.Count, l.Skipped)
++	}
++}
++
++// A list that was made in America blocks what Prime Video needs in Europe: an episode must play all the same.
++func TestPrimeVideoPlays(t *testing.T) {
++	s, _ := server(t, Config{Nets: []string{"br0"}, Lists: []List{{ID: "a", Name: "A", On: true}}, Rules: "||own.api.amazonvideo.com^"})
++	s.put("a", parse(t, false, `||atv-ps-*.amazon.com^$dnsrewrite=0.0.0.0
++||*.vod-dash.main.amazon.pv-cdn.net^$dnsrewrite=0.0.0.0
++||*avoddashs3ww-a.akamaihd.net^$dnsrewrite=0.0.0.0
++||amazonvideo.com^$important
++||videorolls.row.aiv-cdn.net^
++||amazon-adsystem.com^
++||amazon.com^`))
++	need := strings.Fields("atv-ps-eu.amazon.com atv-ps.amazon.com atv-ps-eu.amazon.co.uk a.vod-dash.main.amazon.pv-cdn.net a12avoddashs3ww-a.akamaihd.net x.eu.api.amazonvideo.com a.row.aiv-cdn.net m.media-amazon.com")
++	other := strings.Fields("s.amazon-adsystem.com device-metrics-us.amazon.com own.api.amazonvideo.com x.cf.videorolls.row.aiv-cdn.net atv-ps-eu.amazon.com.ads.amazon.com")
++	for _, n := range need {
++		if a, by := s.decide("br0", n); a.Verdict != Allow || by != videoName {
++			t.Errorf("%s: %+v by %q", n, a, by)
++		}
++	}
++	for _, n := range other {
++		if a, _ := s.decide("br0", n); a.Verdict != Block {
++			t.Errorf("%s: %+v", n, a)
++		}
++	}
++	if err := s.do(order{Do: "video"}); err != nil || s.view().Video {
++		t.Fatal(err)
++	}
++	if a, _ := s.decide("br0", need[0]); a.Verdict != Block {
++		t.Errorf("%+v", a)
++	}
++	if c, err := load(s.File); err != nil || !c.Strict {
++		t.Errorf("%+v %v", c, err)
++	}
++	if s.do(order{Do: "video", On: true}); !s.view().Video {
++		t.Error("not on again")
 +	}
 +}
 +
@@ -861,10 +897,10 @@ index 0000000..2405a33
 +}
 diff --git a/internal/adblock/config.go b/internal/adblock/config.go
 new file mode 100644
-index 0000000..bf84221
+index 0000000..c28a597
 --- /dev/null
 +++ b/internal/adblock/config.go
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,134 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package adblock
@@ -894,8 +930,9 @@ index 0000000..bf84221
 +	Nets   []string `json:"nets"`   // the networks with ad blocking, by UniFi's name for them (br0, br20)
 +	Others bool     `json:"others"` // also for devices that ask another DNS server on the internet
 +	Lists  []List   `json:"lists"`
-+	Rules  string   `json:"rules"` // own rules, one a line
-+	Skip   []string `json:"skip"`  // MAC addresses of devices that are left alone
++	Rules  string   `json:"rules"`            // own rules, one a line
++	Skip   []string `json:"skip"`             // MAC addresses of devices that are left alone
++	Strict bool     `json:"strict,omitempty"` // the lists may also block what Prime Video needs to play
 +}
 +
 +// first is how it starts: nothing is blocked until a network is turned on.
@@ -1378,10 +1415,10 @@ index 0000000..3201323
 +}
 diff --git a/internal/adblock/page.go b/internal/adblock/page.go
 new file mode 100644
-index 0000000..34e74c3
+index 0000000..1a66218
 --- /dev/null
 +++ b/internal/adblock/page.go
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,320 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package adblock
@@ -1418,6 +1455,7 @@ index 0000000..34e74c3
 +	Networks  []Net      `json:"networks"`
 +	Nets      []string   `json:"nets"`
 +	Others    bool       `json:"others"`
++	Video     bool       `json:"video"` // Prime Video must keep playing
 +	Lists     []listView `json:"lists"`
 +	Rules     string     `json:"rules"`
 +	RuleCount int        `json:"rule_count"`
@@ -1433,7 +1471,7 @@ index 0000000..34e74c3
 +
 +func (s *Server) view() view {
 +	s.mu.RLock()
-+	v := view{Networks: s.nets, Nets: s.c.Nets, Others: s.c.Others, Rules: s.c.Rules, RuleCount: s.own.Count, Skip: s.c.Skip, Fault: s.fault,
++	v := view{Networks: s.nets, Nets: s.c.Nets, Others: s.c.Others, Video: !s.c.Strict, Rules: s.c.Rules, RuleCount: s.own.Count, Skip: s.c.Skip, Fault: s.fault,
 +		Pause: max(0, int(time.Until(s.pause).Seconds()))}
 +	for _, x := range s.c.Lists {
 +		v.Lists = append(v.Lists, listView{x, s.states[x.ID], s.busy == x.ID || s.redo[x.ID]})
@@ -1564,6 +1602,8 @@ index 0000000..34e74c3
 +			}
 +		case "others":
 +			c.Others = o.On
++		case "video":
++			c.Strict = !o.On
 +		case "pause":
 +			pause = time.Time{}
 +			if o.Pause > 0 {
@@ -1698,6 +1738,46 @@ index 0000000..34e74c3
 +	}
 +	s.poke()
 +	return nil
++}
+diff --git a/internal/adblock/play.go b/internal/adblock/play.go
+new file mode 100644
+index 0000000..e829017
+--- /dev/null
++++ b/internal/adblock/play.go
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package adblock
++
++import "strings"
++
++// What Prime Video cannot do without: the servers that start an episode (atv-ps-eu.amazon.com in Europe), and those that the
++// video itself comes from. A list that was made in another country blocks some of these, and then nothing plays any more.
++// These names go before all lists, but not before somebody's own rules.
++//
++// To let them through only at the start does not work: an app gets the video in pieces, all the time, and from the same names.
++const videoRules = `
++@@/^atv-[a-z0-9-]+\.amazon\.(com|[a-z]{2}|com?\.[a-z]{2})$/
++@@||amazonvideo.com^
++@@||primevideo.com^
++@@||pv-cdn.net^
++@@||aiv-cdn.net^
++@@/^[^.]*(avod|aivott|vod-dash)[^.]*\.akamai(hd|zed)\.net$/
++@@||minerva.devices.a2z.com^
++@@||m.media-amazon.com^
++@@||images-na.ssl-images-amazon.com^
++@@||images-eu.ssl-images-amazon.com^
++||*.videorolls.*.aiv-cdn.net^$important
++`
++
++const videoName = "Prime Video keeps playing"
++
++var video = func() *Rules { l, _ := Parse(strings.NewReader(videoRules), false); return l }()
++
++// plays: Prime Video needs this name to play.
++func plays(name string) (string, bool) {
++	v, _, rule := video.find(name)
++	return rule, v == Allow
 +}
 diff --git a/internal/adblock/rules.go b/internal/adblock/rules.go
 new file mode 100644
@@ -2078,10 +2158,10 @@ index 0000000..ab1a628
 +}
 diff --git a/internal/adblock/server.go b/internal/adblock/server.go
 new file mode 100644
-index 0000000..543a1cf
+index 0000000..75ae74e
 --- /dev/null
 +++ b/internal/adblock/server.go
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,623 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package adblock
@@ -2411,6 +2491,14 @@ index 0000000..543a1cf
 +	for _, x := range s.c.Lists {
 +		if r := s.rules[x.ID]; r != nil && x.On && (len(x.Nets) == 0 || slices.Contains(x.Nets, id)) {
 +			l, n = append(l, r), append(n, x.Name)
++		}
++	}
++	if !s.c.Strict {
++		if rule, ok := plays(name); ok {
++			if a := Decide(name, s.own, nil); a.Verdict != None {
++				return a, "Your own rules"
++			}
++			return Answer{Verdict: Allow, Rule: rule}, videoName
 +		}
 +	}
 +	a := Decide(name, s.own, l)
@@ -3921,10 +4009,10 @@ index 0000000..54419e9
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..e3a298b
+index 0000000..9b0d439
 --- /dev/null
 +++ b/internal/webui/gateway.html
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,490 @@
 +<!-- words:  -->
 +access point
 +router
@@ -4049,6 +4137,7 @@ index 0000000..e3a298b
 +    <div class="card"><h2>Networks</h2><p class="soft">Where ads are blocked. UniFi does not change this, and does not need to know.</p><div class="items" id="anets"></div>
 +     <label class="check"><input type="checkbox" id="aothers"><span>Also for devices that use another DNS server on the internet<br><span class="soft">Many televisions and apps ask Google or Cloudflare, and not this router. A DNS server of your own, in one of your networks, is left alone.</span></span></label></div>
 +    <div class="card"><h2>Lists</h2><p class="soft">Each list that is on is looked at for a new version every day.</p><div class="items" id="alists"></div>
++     <label class="check"><input type="checkbox" id="avideo"><span>Prime Video must keep playing<br><span class="soft">What Prime Video needs to start an episode and to get the video is never blocked, whatever a list says. Without this more can be blocked, but often nothing plays any more.</span></span></label>
 +     <form id="aadd" style="max-width:560px;margin-top:8px">
 +      <label class="f">Add a list<select id="aknown"></select></label>
 +      <div id="aown"><label class="f">Address of the list<input type="text" id="aurl" autocomplete="off" spellcheck="false" placeholder="https://"></label><label class="f">Name<input type="text" id="aname" autocomplete="off" placeholder="Taken from the address when you leave this empty"></label></div>
@@ -4070,7 +4159,7 @@ index 0000000..e3a298b
 +    <div class="card"><h2>Good to know</h2><ul class="plain">
 +     <li>Something does not work any more? Look above at what was blocked, and press <b>Allow</b>. The device can take a minute to notice, or restart the app.</li>
 +     <li>Ads that come from the same address as the video or the page itself stay, as on YouTube. No router can take those out.</li>
-+     <li>The list for Prime Video is an experiment of its maker. It can fail, and Prime Video can stop working with it. Then switch that list off.</li>
++     <li>The list for Prime Video is an experiment of its maker, for America. It takes out few ads or none: they come from the same servers as the episode.</li>
 +     <li>A device with a VPN, iCloud Private Relay, or its own encrypted DNS goes around this. The list <i>HaGeZi: no DNS around it</i> closes most of those ways.</li></ul></div>
 +   </section>
 +
@@ -4343,7 +4432,7 @@ index 0000000..e3a298b
 + put('#anums',stat(num(ab.blocked),'blocked in the last 24 hours'),stat(share+'%','of '+num(ab.all)+' questions'),stat(num(ab.lists.reduce((a,l)=>a+(l.on?l.count:0),0)+ab.rule_count),'rules'))
 + $('#apause').hidden=!on.length;$('#apause').textContent=ab.pause?'Go on now':'Pause for 30 minutes'
 + $('#anow').textContent=!on.length?'Off. Switch it on for a network below.':ab.pause?'Paused: nothing is blocked for another '+Math.ceil(ab.pause/60)+' min.':'On in '+on.map(i=>ab.networks.find(n=>n.id==i).name).join(', ')+'.'
-+ $('#aothers').checked=ab.others
++ $('#aothers').checked=ab.others;$('#avideo').checked=ab.video
 + // what somebody is busy with is drawn again only when something changed
 + const names={},sig=JSON.stringify([ab.networks,ab.nets,ab.lists,ab.skip,abEdit])
 + ;(gw.clients||[]).forEach(c=>names[c.ip]=names[c.mac]=c.hostname)
@@ -4383,6 +4472,7 @@ index 0000000..e3a298b
 +const fresh=()=>{drawAdblock.now=true;drawAdblock()}
 +$('#afilter').onchange=fresh;$('#afind').oninput=fresh
 +$('#aothers').onchange=e=>abDo({do:'others',on:e.target.checked})
++$('#avideo').onchange=e=>abDo({do:'video',on:e.target.checked})
 +$('#apause').onclick=()=>abDo({do:'pause',minutes:ab&&ab.pause?0:30})
 +$('#aupdate').onclick=()=>abDo({do:'update'})
 +$('#aforget').onclick=()=>{drawAdblock.now=true;abDo({do:'forget'})}
