@@ -3858,10 +3858,10 @@ index 0000000..baabd9f
 +	}
 +}
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 6d86732..d074004 100644
+index 6d86732..7c9b87d 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
-@@ -13,18 +13,67 @@ import (
+@@ -13,18 +13,86 @@ import (
  // wired bridge port has link: 20 s without cable -> join; cable back -> the
  // wireless uplink goes down within a second, then is removed. So the AP is
  // never uplinked by cable and Wi-Fi at once (no loop).
@@ -3912,15 +3912,34 @@ index 6d86732..d074004 100644
 +# Many Wi-Fi chips (ath10k) lose frames with the usual tag of a VLAN, 802.1Q (0x8100), on the way to another access
 +# point, without a word. On the air the tags are of the other kind, 802.1ad (0x88a8), and behind it as they were.
 +# One side that does not do this loses nothing by it: what comes in with the usual tag still counts.
-+TURN=0 AGAIN=1
++TURN=0 AGAIN=1 TAGS=
++# The newer driver (wifi-driver) can do it itself, for less work: true when all links between access points go through that one.
++bydriver() {
++	local i
++	[ "$(cat ${VLANAIR:-/sys/module/ath10k_core/parameters/vlan_air} 2>/dev/null)" = Y ] && [ -n "$(uplink)" ] || return 1
++	for i in /sys/class/net/phy*sta*; do
++		[ -e "$i" ] || continue
++		case "$(readlink -f "$i/phy80211/device/driver")" in */${WIFIDRV:-ath10k_}*) ;; *) return 1 ;; esac
++	done
++}
 +retag() { # now, and again when something took it away
 +	TURN=$((TURN + 1))
 +	[ $TURN -ge $AGAIN ] || return 0
 +	AGAIN=$((TURN + 30))
-+	! nft list table bridge unifi_vtag >/dev/null 2>&1 || return 0
++	local t
++	if t=$(nft list table bridge unifi_vtag 2>/dev/null); then
++		# These rules cost work for every frame. They go when it was seen that the driver does it: tags of the usual kind come in, and none of the other.
++		if [ "$(echo "$t" | sed -n 's/.*type 8021ad counter packets \([0-9]*\) .*/\1/p')" = 0 ] &&
++			[ "$(echo "$t" | sed -n 's/.*iifname.*type 8021q counter packets \([0-9]*\) .*/\1/p')" -gt 0 ] 2>/dev/null && bydriver; then
++			nft delete table bridge unifi_vtag && TAGS=driver && logger -t unifi-mesh "the Wi-Fi driver takes care of the tags of the VLANs"
++		fi
++		return 0
++	fi
++	[ "$TAGS" = driver ] && bydriver && return 0
++	TAGS=
 +	nft -f - 2>/dev/null <<NFT || { [ $TURN != 1 ] || logger -t unifi-mesh "no nft for bridges: the VLANs go over the mesh with the usual tags"; return 0; }
 +table bridge unifi_vtag {
-+	chain i { type filter hook prerouting priority -350; iifname "phy*" ether type 8021ad counter ether type set 8021q; }
++	chain i { type filter hook prerouting priority -350; iifname "phy*" ether type 8021q counter; iifname "phy*" ether type 8021ad counter ether type set 8021q; }
 +	chain o { type filter hook postrouting priority 350; oifname "phy*" ether type 8021q counter ether type set 8021ad; }
 +}
 +NFT
@@ -3930,7 +3949,7 @@ index 6d86732..d074004 100644
  meshing() { [ "$(uci -q get wireless.$STA)" = wifi-iface ]; }
  linked() {
  	for i in $(ubus call network.wireless status | jsonfilter -e "@.*.interfaces[@.section='$STA'].ifname"); do
-@@ -37,7 +86,130 @@ drop() {
+@@ -37,7 +105,130 @@ drop() {
  	uci -q delete wireless.$STA; uci commit wireless; wifi reload
  	logger -t unifi-mesh "$1: wireless uplink removed"
  }
@@ -4061,7 +4080,7 @@ index 6d86732..d074004 100644
  	uci batch <<UCI
  set wireless.$STA=wifi-iface
  set wireless.$STA.device='$MESH_RADIO'
-@@ -51,28 +223,301 @@ UCI
+@@ -51,28 +242,328 @@ UCI
  	# Mesh Parent (mesh.serial1/2): accept only the chosen parents' BSSIDs
  	for a in $MESH_ACCEPT; do uci add_list wireless.$STA.bssid_whitelist="$a"; done
  	uci commit wireless; wifi reload
@@ -4218,6 +4237,31 @@ index 6d86732..d074004 100644
 +asked() { # the uplink is as the UniFi wants it
 +	[ "$(uci -q get wireless.$STA.ssid)|$(uci -q get wireless.$STA.key)|$(uci -q get wireless.$STA.device)|$(uci -q get wireless.$STA.bssid_whitelist)" = "$MESH_SSID|$MESH_PSK|$MESH_RADIO|$MESH_ACCEPT" ]
 +}
++# A download makes a small packet of confirmation (TCP ACK) for every two others. fewer_acks.ko leaves out those that a later one makes
++# needless, which saves this processor and the air a lot. After three starts that broke off soon after it went in, it stays away.
++FEWER= FEWERKO=${FEWERKO:-/usr/lib/fewer-acks/fewer_acks.ko} FEWERS=${FEWERS:-/etc/unifi-openwrt/fewer-acks}
++fewer() { # each round with the mesh as the way
++	local n= i= id up x
++	[ "$FEWER" != done ] && [ $since -ge 20 ] || return 0
++	read -r up x < /proc/uptime; up=${up%.*}
++	if [ -z "$FEWER" ]; then
++		FEWER=done
++		[ -s "$FEWERKO" ] && [ "$(uci -q get unifi-openwrt.main.fewer_acks)" != 0 ] || return 0
++		id=$(md5sum < "$FEWERKO" | cut -c1-12)
++		{ read -r n i < "$FEWERS"; } 2>/dev/null
++		[ "$i" = "$id" ] || n=0
++		if [ ! -e /sys/module/fewer_acks ]; then
++			[ "$n" -lt 3 ] || { logger -t unifi-mesh "fewer_acks stays away: the last starts with it broke off"; return 0; }
++			echo "$((n + 1)) $id" > "$FEWERS"; sync
++			insmod "$FEWERKO" dev="${CPUDEV:-eth0}" 2>/dev/null || { rm -f "$FEWERS"; return 0; }
++			logger -t unifi-mesh "fewer confirmations over the air"
++		fi
++		FEWER=$((up + 180))
++	elif [ $up -ge $FEWER ]; then
++		FEWER=done
++		echo "0 $(md5sum < "$FEWERKO" | cut -c1-12)" > "$FEWERS"
++	fi
++}
 +wireless_bridge() { # not "bridge": links() needs the program of that name
 +	local up=0 down=0 need=3 since=0 tries=0 n=0 hold=0
 +	BRIDGE=1
@@ -4253,6 +4297,7 @@ index 6d86732..d074004 100644
 +		since=$((since + 1))
 +		case $WAY in
 +		air)
++			fewer
 +			[ $since -ge 600 ] && [ $need -gt 10 ] && need=10
 +			[ -z "$FORGET" ] || swconfig dev "$SW" port "$IN" set flush_arl_table 2>/dev/null
 +			[ $down = 2 ] && wake
@@ -4313,6 +4358,7 @@ index 6d86732..d074004 100644
 +	done
 +}
 +[ "$(uci -q get unifi-openwrt.main.bridge)" = 1 ] && [ -z "$GATEWAY" ] && wireless_bridge
++[ ! -e /sys/module/fewer_acks ] || rmmod fewer_acks
 +jacks
 +if [ -e $STATE ]; then # it was a bridge until now: the wireless uplink goes before the first socket opens
 +	air shut
@@ -4367,7 +4413,7 @@ index 6d86732..d074004 100644
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
  		# the AP waiting for the uplink, the uplink's scans return nothing, and
-@@ -82,7 +527,7 @@ while :; do
+@@ -82,7 +573,7 @@ while :; do
  		# every 80 s for as long as it lasts. So each failed try doubles the
  		# wait, up to 10 minutes; an uplink that associates, a cable or
  		# meshing switched off start it at 60 s again.
@@ -4376,7 +4422,7 @@ index 6d86732..d074004 100644
  			down=$((down + 1))
  			if [ $down -ge $wait ]; then
  				drop "not associated for $wait s"
-@@ -95,6 +540,8 @@ while :; do
+@@ -95,6 +586,8 @@ while :; do
  			down=0
  			meshing && wait=60
  		fi
@@ -4385,7 +4431,7 @@ index 6d86732..d074004 100644
  	fi
  	sleep 1
  done
-@@ -121,10 +568,12 @@ func MeshAccept(serials ...string) []string {
+@@ -121,10 +614,12 @@ func MeshAccept(serials ...string) []string {
  
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
@@ -4401,7 +4447,7 @@ index 6d86732..d074004 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -132,10 +581,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
+@@ -132,10 +627,13 @@ func (cl *Client) SyncMesh(enabled bool, ssid, psk, radio string, accept []strin
  			return fmt.Errorf("mesh ssid/psk with characters this AP will not put in a config")
  		}
  	}
@@ -4416,7 +4462,7 @@ index 6d86732..d074004 100644
  	script := `set -e
  mkdir -p /etc/unifi-openwrt
  umask 077
-@@ -145,11 +597,19 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
+@@ -145,11 +643,19 @@ mv /etc/unifi-openwrt/mesh.conf.new /etc/unifi-openwrt/mesh.conf
  cat > /etc/unifi-openwrt/mesh.sh.new <<'SCRIPT'
  ` + meshScript + `SCRIPT
  chmod 755 /etc/unifi-openwrt/mesh.sh.new

@@ -1,0 +1,190 @@
+Frames with the tag of a VLAN cost the one processor core of an EAP245 much more than others.
+
+1. The hardware does not look behind such a tag, so it checked no checksum there, and Linux added up every byte of each
+   frame itself: 13 % of the processor at 190 Mbps. A frame that passed the cryptographic check of WPA2 or WPA3 arrived as it
+   was sent, and its receiver checks the checksum again. (IPv4 and IPv6 with TCP or UDP only; all others as before.)
+2. The tags are 802.1ad on the way between two access points, because many radios lose frames with 802.1Q tags there. Rules of
+   nftables did that for each frame, 7 % of the processor. Here it is two bytes. "vlan_air=0" switches it off.
+
+Licence: ISC, as htt_rx.c, mac.c and core.c.
+
+--- a/ath10k-6.18/core.c
++++ b/ath10k-6.18/core.c
+@@ -42,6 +42,7 @@
+ static bool fw_diag_log;
+ 
+ /* frame mode values are mapped as per enum ath10k_hw_txrx_mode */
++bool ath10k_vlan_air = true;
+ unsigned int ath10k_frame_mode = ATH10K_HW_TXRX_NATIVE_WIFI;
+ 
+ unsigned long ath10k_coredump_mask = BIT(ATH10K_FW_CRASH_DUMP_REGISTERS) |
+@@ -64,12 +65,14 @@
+ module_param(skip_otp, bool, 0644);
+ module_param(fw_diag_log, bool, 0644);
+ module_param_named(frame_mode, ath10k_frame_mode, uint, 0644);
++module_param_named(vlan_air, ath10k_vlan_air, bool, 0644);
+ module_param_named(coredump_mask, ath10k_coredump_mask, ulong, 0444);
+ 
+ MODULE_PARM_DESC(debug_mask, "Debugging mask");
+ MODULE_PARM_DESC(uart_print, "Uart target debugging");
+ MODULE_PARM_DESC(skip_otp, "Skip otp failure for calibration in testmode");
+ MODULE_PARM_DESC(cryptmode, "Crypto mode: 0-hardware, 1-software");
++MODULE_PARM_DESC(vlan_air, "Between access points: tags of VLANs as 802.1ad on the air, as 802.1Q behind it");
+ MODULE_PARM_DESC(frame_mode,
+ 		 "Datapath frame mode (0: raw, 1: native wifi (default), 2: ethernet)");
+ MODULE_PARM_DESC(coredump_mask, "Bitfield of what to include in firmware crash file");
+--- a/ath10k-6.18/core.h
++++ b/ath10k-6.18/core.h
+@@ -1736,6 +1736,7 @@
+ }
+ 
+ extern unsigned int ath10k_frame_mode;
++extern bool ath10k_vlan_air;
+ extern unsigned long ath10k_coredump_mask;
+ 
+ void ath10k_core_napi_sync_disable(struct ath10k *ar);
+--- a/ath10k-6.18/htt_rx.c
++++ b/ath10k-6.18/htt_rx.c
+@@ -9,6 +9,8 @@
+ 
+ #include <linux/export.h>
+ 
++#include <linux/ip.h>
++#include <linux/ipv6.h>
+ #include "core.h"
+ #include "htc.h"
+ #include "htt.h"
+@@ -1963,6 +1965,83 @@
+ 	msdu->ip_summed = ath10k_htt_rx_get_csum_state(hw, msdu);
+ }
+ 
++/* A frame with the tag of a VLAN, which the hardware does not look into: it
++ * finds no IPv4 or IPv6 there, so it checks no checksum either. Without this the
++ * processor adds up every byte of it, only to put frames together for the way
++ * through a bridge. Such a frame came through the air with a cryptographic check
++ * over all of it, and whoever it is for checks its checksum again.
++ *
++ * And between access points the tags are 802.1ad on the air (many radios lose
++ * frames with the usual tag there): here they become 802.1Q again.
++ */
++static void ath10k_htt_rx_h_vlan(struct ath10k *ar, struct sk_buff *msdu,
++				 struct ieee80211_rx_status *status,
++				 enum htt_rx_mpdu_encrypt_type enctype)
++{
++	struct ieee80211_hdr *hdr = (void *)msdu->data;
++	unsigned int off;
++	__be16 *p;	/* LLC and SNAP: 3, type, TCI, type; then the packet */
++	u8 *ip;
++
++	switch (enctype) {
++	case HTT_RX_MPDU_ENCRYPT_AES_CCM_WPA2:
++	case HTT_RX_MPDU_ENCRYPT_AES_CCM256_WPA2:
++	case HTT_RX_MPDU_ENCRYPT_AES_GCMP_WPA2:
++	case HTT_RX_MPDU_ENCRYPT_AES_GCMP256_WPA2:
++		break;
++	default:
++		return;
++	}
++
++	if (msdu->len < sizeof(*hdr) ||
++	    !ieee80211_is_data_present(hdr->frame_control) ||
++	    ieee80211_has_morefrags(hdr->frame_control) ||
++	    !ieee80211_is_first_frag(hdr->seq_ctrl))
++		return;
++
++	off = ieee80211_hdrlen(hdr->frame_control);
++	if (!(status->flag & RX_FLAG_IV_STRIPPED))
++		off += ath10k_htt_rx_crypto_param_len(ar, enctype);
++	if (skb_headlen(msdu) < off + 12 + sizeof(struct ipv6hdr))
++		goto short_one;
++
++	p = (void *)(msdu->data + off);
++	if (!ether_addr_equal((u8 *)p, rfc1042_header))
++		return;
++
++	if (p[3] == cpu_to_be16(ETH_P_8021AD) && ath10k_vlan_air &&
++	    ieee80211_has_a4(hdr->frame_control))
++		p[3] = cpu_to_be16(ETH_P_8021Q);
++
++	if (p[3] != cpu_to_be16(ETH_P_8021Q) || msdu->ip_summed != CHECKSUM_NONE)
++		return;
++
++	ip = (u8 *)&p[6];
++	if (p[5] == cpu_to_be16(ETH_P_IP)) {
++		/* whole, no part of a larger one */
++		if ((ip[6] & 0x3f) || ip[7])
++			return;
++		ip += offsetof(struct iphdr, protocol);
++	} else if (p[5] == cpu_to_be16(ETH_P_IPV6)) {
++		ip += offsetof(struct ipv6hdr, nexthdr);
++	} else {
++		return;
++	}
++	if (*ip == IPPROTO_TCP || *ip == IPPROTO_UDP)
++		msdu->ip_summed = CHECKSUM_UNNECESSARY;
++	return;
++
++short_one:
++	/* ARP and the like: only the tag */
++	if (skb_headlen(msdu) < off + 12)
++		return;
++	p = (void *)(msdu->data + off);
++	if (ether_addr_equal((u8 *)p, rfc1042_header) &&
++	    p[3] == cpu_to_be16(ETH_P_8021AD) && ath10k_vlan_air &&
++	    ieee80211_has_a4(hdr->frame_control))
++		p[3] = cpu_to_be16(ETH_P_8021Q);
++}
++
+ static u64 ath10k_htt_rx_h_get_pn(struct ath10k *ar, struct sk_buff *skb,
+ 				  enum htt_rx_mpdu_encrypt_type enctype)
+ {
+@@ -2212,6 +2291,9 @@
+ 		ath10k_htt_rx_h_undecap(ar, msdu, status, first_hdr, enctype,
+ 					is_decrypted);
+ 
++		if (is_decrypted && !is_mgmt && !frag)
++			ath10k_htt_rx_h_vlan(ar, msdu, status, enctype);
++
+ 		/* Undecapping involves copying the original 802.11 header back
+ 		 * to sk_buff. If frame is protected and hardware has decrypted
+ 		 * it then remove the protected bit.
+--- a/ath10k-6.18/mac.c
++++ b/ath10k-6.18/mac.c
+@@ -4873,6 +4873,29 @@
+ /* This function consumes the sk_buff regardless of return value as far as
+  * caller is concerned so no freeing is necessary afterwards.
+  */
++/* See ath10k_htt_rx_h_vlan(): to another access point the tag of a VLAN goes as 802.1ad */
++static void ath10k_tx_h_vlan(struct sk_buff *skb)
++{
++	struct ieee80211_hdr *hdr = (void *)skb->data;
++	unsigned int off = ieee80211_hdrlen(hdr->frame_control);
++	__be16 *p;
++
++	if (!ath10k_vlan_air || !ieee80211_has_a4(hdr->frame_control) ||
++	    !ieee80211_is_data_present(hdr->frame_control))
++		return;
++	if (skb_headlen(skb) < off + 12)
++		return;
++	p = (void *)(skb->data + off);
++	if (p[3] != cpu_to_be16(ETH_P_8021Q) ||
++	    !ether_addr_equal((u8 *)p, rfc1042_header))
++		return;
++	/* one that goes out in several places has its bytes only once */
++	if (skb_ensure_writable(skb, off + 12))
++		return;
++	p = (void *)(skb->data + off);
++	p[3] = cpu_to_be16(ETH_P_8021AD);
++}
++
+ static int ath10k_mac_tx(struct ath10k *ar,
+ 			 struct ieee80211_vif *vif,
+ 			 enum ath10k_hw_txrx_mode txmode,
+@@ -4891,6 +4914,7 @@
+ 	switch (txmode) {
+ 	case ATH10K_HW_TXRX_MGMT:
+ 	case ATH10K_HW_TXRX_NATIVE_WIFI:
++		ath10k_tx_h_vlan(skb);
+ 		ath10k_tx_h_nwifi(hw, skb);
+ 		ath10k_tx_h_add_p2p_noa_ie(ar, vif, skb);
+ 		ath10k_tx_h_seq_no(vif, skb);

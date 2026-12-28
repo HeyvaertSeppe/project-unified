@@ -52,6 +52,7 @@ for p in ${PROFILES:-tplink_eap245-v3 tplink_eap245-v1 tplink_eap225-v4 tplink_e
 	    what = known.get(name) or known.get(name.rstrip("0123456789")) or known.get(name[:-1].rstrip("0123456789-"))      # libuci20250120 is libuci
 	    print("%-30s %-42s %s" % (name, version.strip(), what or ("Qualcomm Atheros, see licenses/ath10k-firmware.txt" if name.startswith("ath10k") else "see its source")))
 	print("%-30s %-42s %s" % ("ath10k-ct, the newer driver", "ef1f51b, see wifi-driver/build.sh", "ISC and GPL-2.0"))
+	print("%-30s %-42s %s" % ("fewer_acks.ko", "eap245/fewer-acks", "GPL-2.0"))
 	print("%-30s %-42s %s" % ("uow (unifi-openwrt, changed)", "b19a8e0 with eap245/unifi-openwrt.patch", "GPL-2.0-or-later; Go and golang.org/x: BSD-3-Clause"))
 	END
 	(cd "$O" && sha256sum *.bin > sha256sums.txt && ls -l "$s"-*)

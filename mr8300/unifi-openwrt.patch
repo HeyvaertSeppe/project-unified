@@ -3144,7 +3144,7 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index d074004..5dc7360 100644
+index 7c9b87d..23af538 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -45,7 +45,24 @@ socket() {
@@ -3172,7 +3172,7 @@ index d074004..5dc7360 100644
  	for p in $(ubus call network.device status | jsonfilter -e '@["br-lan"]["bridge-members"][*]'); do
  		case "$p" in phy*|wlan*|mesh*) continue ;; esac
  		# any Wi-Fi interface, whatever its name (e.g. wl0.1-ap0 on ath12k MLO builds)
-@@ -89,57 +106,76 @@ drop() {
+@@ -108,57 +125,76 @@ drop() {
  serving() { [ "$(uci -q get wireless.$AP)" = wifi-iface ]; }
  unserve() {
  	serving || return 0
@@ -3282,7 +3282,7 @@ index d074004..5dc7360 100644
  		[ $none -ge 3 ] && unserve "no uplink"
  	fi
  }
-@@ -174,8 +210,10 @@ loud() { # linked or not
+@@ -193,8 +229,10 @@ loud() { # linked or not
  	ubus call hostapd apsta_state "{\"phy\":\"$p\",\"radio\":-1,\"up\":true,\"csa\":false}" >/dev/null 2>&1
  }
  nudging() { [ $quiet -gt 0 ] && [ $quiet -lt 5 ]; } # a network is silent. One that stays so after some tries is asked less often.
@@ -3294,7 +3294,7 @@ index d074004..5dc7360 100644
  # A round of the loops below starts some thirty programs. On an AP with one core every one of them costs data, so
  # while all is well only this looks, once a second and without starting any: is the link of the uplink there, and did
  # somebody change something? Then, and after so many seconds at the latest, it is time for a whole round again.
-@@ -494,30 +532,27 @@ while :; do
+@@ -540,30 +578,27 @@ while :; do
  		lost=0 down=0 wait=60
  		meshing && drop "meshing off"
  		unserve "meshing off"
@@ -3330,7 +3330,7 @@ index d074004..5dc7360 100644
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
  		# the AP waiting for the uplink, the uplink's scans return nothing, and
-@@ -569,11 +604,12 @@ func MeshAccept(serials ...string) []string {
+@@ -615,11 +650,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -3347,7 +3347,7 @@ index d074004..5dc7360 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -584,10 +620,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -630,10 +666,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}

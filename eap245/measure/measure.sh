@@ -3,7 +3,7 @@
 # and prints it. It changes no setting; its files are in the memory, and gone afterwards.
 #   wget -qO- https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/eap245/measure/measure.sh | sh
 U=${U:-https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/eap245/measure}
-SUMS='62e3845b3a21487bf65213a07bca395b1e61b22d0a0d6afc4e362ef1b2073b7c  map.gz
+SUMS='2facb33bbd4e868b58a8b92dd679c6a39bb68087b2fafbe726adb5de55ecfc23  map.gz
 b2c7b11ed98a2055b5ce9a7cf17c41252f1b11ed17364cc1c8dfc3215f7f5856  uowprof.ko'
 MIN=${MIN:-100}		# Mbps from which on it counts as a speed test
 D=/tmp/uowprof.d
@@ -41,7 +41,7 @@ echo "$A $B" | awk '{ t=$16-$1; c=0; for(i=2;i<=4;i++) c+=$(i+15)-$i; if (t<=0||
 	printf "air in %d Mbit %d pkt, out %d Mbit %d pkt; cable in %d Mbit %d pkt, out %d Mbit %d pkt\n", ($23-$8)/125000/t, ($24-$9)/t, ($25-$10)/125000/t, ($26-$11)/t, ($27-$12)/125000/t, ($28-$13)/t, ($29-$14)/125000/t, ($30-$15)/t }'
 iw dev $W station dump | awk -F'\t+' '/signal:|bitrate|tx packets|retries|failed/{printf "%s %s; ", $2, $3} END{print ""}'
 V=$(cat /var/run/wifi-driver 2>/dev/null)
-echo "driver ${V:-old}, $(cat /var/run/unifi-bridge 2>/dev/null), $(grep -c . /proc/modules) modules, bridge rules $(nft list ruleset 2>/dev/null | grep -c 'packets')"
+echo "driver ${V:-old}, $(cat /var/run/unifi-bridge 2>/dev/null), $(grep -c . /proc/modules) modules, bridge rules $(nft list ruleset 2>/dev/null | grep -c 'packets'), confirmations $(cat /sys/module/fewer_acks/parameters/seen 2>/dev/null || echo -) left out $(cat /sys/module/fewer_acks/parameters/left_out 2>/dev/null || echo -)"
 awk -v new="$V" '
 function hex(s,  i, v) { v = 0; for (i = 3; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return v }
 function find(p,  k, l, h, m, a, o) {		# address -> name
