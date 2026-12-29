@@ -466,7 +466,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.6.5
+set VERSION 2.6.6
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -2074,6 +2074,8 @@ proc inform {{full 1}} {
     if {$ST(adopted) && [info exists R(server_time_in_utc)] && [regexp {^[0-9]+$} $R(server_time_in_utc)]} {
         if {double("$R(server_time_in_utc).0") <= double("$ST(last).0")} { log "an old answer was ignored"; return 10 }
         set ST(last) $R(server_time_in_utc)
+        set most [format %.0f [expr {([clock seconds] + 300.0) * 1000}]]
+        if {[clock seconds] > 1735689600 && double("$ST(last).0") > double("$most.0")} { set ST(last) $most }
     }
     switch -exact -- $R(_type) {
         setparam { return [setparam R] }

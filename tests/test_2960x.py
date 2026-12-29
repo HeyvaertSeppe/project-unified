@@ -1209,6 +1209,19 @@ class Agent2960(unittest.TestCase):
         at = [i for i, l in enumerate(self.f.logged) if "power inline never" in l] + [i for i, l in enumerate(self.f.logged) if "new settings" in l][-1:]
         self.assertEqual(at, sorted(at))
 
+    def test_a_controller_whose_clock_was_ahead(self):
+        self.config("", (1,))
+        self.run_agent()
+        right = self.c.clock
+        self.c.clock += 86400000
+        self.config("switch.port.2.poe=shutdown\n", (1,))
+        self.run_agent(1)
+        self.c.clock = right + 400000           # six minutes later the time is right again
+        n = len(self.f.sent)
+        self.config("switch.port.3.poe=shutdown\n", (1,))
+        self.run_agent(1)
+        self.assertIn("interface Gi1/0/3", [l.strip() for l in self.f.sent[n:]], self.f.logged[-6:])
+
     def test_a_cable_pulled_out_shows_soon(self):
         self.config("", (1,))
         self.run_agent()

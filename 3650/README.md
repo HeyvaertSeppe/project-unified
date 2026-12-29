@@ -121,7 +121,7 @@ has only two uplinks. [All 21 models](../MODELS.md#catalyst-3650). The ports up 
 
 - Nothing is changed until you turn it on, and a new adoption turns it off again.
 - After each change the running configuration is read back. UniFi hears "applied" only when IOS really shows it.
-- Protected and routed ports, and VLANs or channels the agent did not make, are left alone. The uplink is never shut down.
+- Protected and routed ports, and VLANs or channels the agent did not make, are left alone. The uplink is never shut down. It keeps its untagged VLAN and its channel, and only gets VLANs added: another untagged VLAN could cut the switch off, so that is changed on the switch itself.
 - Changes typed on the switch are put back to UniFi's settings within about five minutes.
 
 ## Security

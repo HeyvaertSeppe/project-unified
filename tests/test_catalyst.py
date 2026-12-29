@@ -550,6 +550,47 @@ class Configure(Base):
         self.push("switch.port.52.status=disabled")
         self.assertNotIn("shutdown", self.lines("TenGigabitEthernet1/1/4"))
 
+    def test_uplink_keeps_its_way_to_the_network(self):
+        """UniFi says untagged 1 by default. The switch may be managed in another VLAN: then nobody could undo it."""
+        te = "TenGigabitEthernet1/1/4"
+        for before, after in ((["switchport mode trunk", "switchport trunk native vlan 10"], None),
+                              (["switchport mode trunk", "switchport trunk native vlan 10", "switchport trunk allowed vlan 10,20"], "10,20,1,30"),
+                              (["switchport mode access", "switchport access vlan 10"], "10,1,30"), ([], "1,30")):
+            self.sw.vlans.setdefault(10, "MGMT")
+            self.sw.ifs[te] = list(before)
+            if self.a.contact != "connected":
+                self.adopt(controller.system_cfg(vlans=(1, 30)), uplink="Te1/1/4")
+            else:
+                self.a.drift_t = 0
+                self.a.cycle()
+            got = translate.have_port([l.strip() for l in self.lines(te)])["vlan"]
+            native = 10 if before else 1
+            self.assertEqual(got[:2], ("trunk", native), before)
+            if after:
+                self.assertTrue(set(int(x) for x in after.split(",")) <= got[2], (before, got))
+            else:
+                self.assertEqual(len(got[2]), 4094)
+            self.assertEqual((self.a.steps, self.a.sync_error), ([], None))
+            self.assertEqual(any("keeps untagged VLAN 10" in n for n in self.a.notes), bool(before))
+
+    def test_uplink_that_is_a_channel_stays_one(self):
+        up = ["switchport mode trunk", "channel-group 1 mode active"]
+        self.a.cycle()
+        for n in "34":
+            self.sw.ifs["TenGigabitEthernet1/1/" + n] = list(up)
+        self.sw.ifs["Port-channel1"] = up[:1]
+        self.sw.macs += [("0cd0.f8e4.0000", 1, "Gi1/0/48"), ("0011.2233.0001", 1, "Po1"), ("0011.2233.0002", 1, "Po1")]
+        self.a.slow_t = 0
+        self.a.cycle()
+        self.assertEqual((self.a.cfg["uplink"], self.a.cfg["protected"]), ("Te1/1/3", ["Gi1/0/48"]))
+        self.adopt(controller.system_cfg(vlans=(1, 30), extra="switch.dhcp_snoop.status=enabled"))
+        for n in "34":
+            self.assertEqual(self.lines("TenGigabitEthernet1/1/" + n), up)
+        self.assertEqual((self.a.steps, self.a.sync_error), ([], None))
+        self.assertFalse([l for l in self.sw.sent if l.strip().startswith("ip dhcp snooping")])
+        self.assertTrue(any("Port-channel1" in n for n in self.a.notes))
+        self.assertIn("switchport trunk allowed vlan 1,30", self.lines("GigabitEthernet1/0/5"))
+
     def test_refused_line_is_not_reported_as_applied(self):
         self.adopt()
         done = self.ctl.version

@@ -27,7 +27,7 @@ import update
 from inform import urlsplit
 from ios import is_ip
 
-VERSION = "1.2.3"
+VERSION = "1.2.4"
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required
 # one (com.ubnt.data, UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has,
 # and requires what no version is, until there is a new version of the agent.
@@ -279,6 +279,10 @@ class Agent(object):
                 near = ios.parse_arp(self.ios.show("show ip arp vrf Mgmt-vrf")) - set([own])
             except ios.IosError:
                 near = set()
+            member = dict(("Po%d" % g, min(m, key=ios.port_key)) for g, m in (self.slow.get("channels") or {}).items() if m)
+            for po, p in member.items():    # what comes in through a channel is known by the channel's name
+                if po in macs and p in self.ports:
+                    seen[p] = seen.get(p, set()) | set(m for m, _ in macs[po])
             ways = [p for p in seen if seen[p] & near and p not in cable]
             if ways:
                 new["uplink"] = max(ways, key=lambda p: len(seen[p]))
@@ -672,6 +676,7 @@ class Agent(object):
             raise ios.IosError("the running config was not read whole")
         h = translate.have(running, self.ios.show("show vlan brief"),
                            self.ios.show("show interfaces | include line protocol|Keepalive"))
+        translate.keep_uplink(w, h, self.cfg["uplink"])
         self.guarded = set(p for p in h[1] if any("port-control" in l for l in h[1][p]["802.1x"]) and h[0]["dot1x"])
         routed = [p for p in self.ports if h[1].get(p, {}).get("routed") and p in w[1]]
         notes = w[2] + ["%s is a routed port on the switch: left alone" % p for p in routed]

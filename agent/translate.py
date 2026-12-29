@@ -392,6 +392,45 @@ def port_lines(name, w, h):
     return out
 
 
+def keep_uplink(w, h, uplink):
+    """The way to the network and to the controller stays: the uplink keeps its untagged VLAN and its channel, and only gets VLANs added. Another
+    untagged VLAN in UniFi than on the other side of the cable would cut the switch off, with nobody left who could undo it. Changes w and h."""
+    (wg, wp, notes), (hg, hp) = w, h
+    s, cur = wp.get(uplink), hp.get(uplink)
+    if s is None or cur is None or cur["routed"]:
+        return
+    if cur["lag"] and s["lag"] != cur["lag"]:
+        for p in [p for p in wp if (hp.get(p) or {}).get("lag") == cur["lag"]] + ["Po%d" % cur["lag"]]:
+            wp.pop(p, None)
+        wg["channels"].add(cur["lag"])
+        if wg["snoop"]:                 # nobody makes the channel trusted, and without that DHCP stops
+            wg["snoop"], hg["option82"] = hg["snoop"], False
+        notes.append("the uplink is in Port-channel%d, which UniFi has no aggregation for: its ports are left alone. New VLANs must be added to it on the switch"
+                     % cur["lag"])
+        return
+    if "vlan" not in s:
+        return
+    ways = [p for p in wp if s["lag"] and (wp[p].get("lag") == s["lag"] or p == "Po%d" % s["lag"])] or [uplink]
+    asked, new = s["vlan"], None
+    ids = set(asked[2]) if asked[0] == "trunk" else {asked[1]}
+    if cur["vlan"][0] == "trunk":
+        native, ids = cur["vlan"][1], ids | cur["vlan"][2]
+    else:
+        native = cur["vlan"][1]
+        if cur["vlan"][0] != "access":  # it may have become a trunk by itself, with every VLAN
+            ids |= hg["vlans"]
+        ids.add(native)
+    if cur["vlan"][0] != "trunk" and ids == {native}:
+        new = ("access", native)
+    else:
+        new = ("trunk", native, frozenset(ids))
+    if asked[1] != native:
+        notes.append("the uplink %s keeps untagged VLAN %d: changing it to UniFi's %d could cut the switch off, so do that on the switch itself" % (uplink, native, asked[1]))
+    for p in ways:
+        if "vlan" in wp[p]:
+            wp[p]["vlan"] = new
+
+
 def plan(w, h, own):
     """[{what, where, lines}] that turn the switch's settings into UniFi's, in the order they must be typed.
     `own` = {"vlans": [...], "channels": [...], "sessions": [...], "blocked": [[mac, vlan]]}: made by the agent, so

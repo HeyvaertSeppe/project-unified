@@ -10,7 +10,7 @@
 #        flash:unifi2960x-boot.tcl  starts the agent right after a restart of the switch
 #        and those of update.tcl
 
-set VERSION 2.6.5
+set VERSION 2.6.6
 # UniFi shows its Update button when the version it knows differs from the reported one and is not older than the required one
 # (UniFi Network 10.6). So the agent reports its own version, after a 99 that no switch of Ubiquiti has, and requires what no
 # version is, until there is a new version of the agent.
@@ -1755,6 +1755,9 @@ proc inform {{full 1}} {
     if {$ST(adopted) && [info exists R(server_time_in_utc)] && [regexp {^[0-9]+$} $R(server_time_in_utc)]} {
         if {double("$R(server_time_in_utc).0") <= double("$ST(last).0")} { log "an old answer was ignored"; return 10 }
         set ST(last) $R(server_time_in_utc)
+        # a controller whose clock was ahead for a while: without this, all it says is old until that time has come
+        set most [format %.0f [expr {([clock seconds] + 300.0) * 1000}]]
+        if {[clock seconds] > 1735689600 && double("$ST(last).0") > double("$most.0")} { set ST(last) $most }
     }
     switch -exact -- $R(_type) {
         setparam { return [setparam R] }
