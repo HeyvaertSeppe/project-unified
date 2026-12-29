@@ -9571,10 +9571,10 @@ index 0000000..6d35aa8
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..20abad8
+index 0000000..77d800e
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,809 @@
+@@ -0,0 +1,810 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -10281,6 +10281,7 @@ index 0000000..20abad8
 +   if(!doing){
 +    $('#mbsaid').textContent=l.error?l.error:
 +     m.hold?'Channel '+(m.pick||c(m.want))+' did not work well, so it uses the other one now. It tries again in about '+Math.max(1,Math.round(m.hold/3600))+' hours.':
++     m.astray?'Your router is not on channel '+m.pick+' now. Mostly that is because it heard radar there: then the law makes it leave at once, for half an hour. After that the mesh goes back to '+m.pick+' by itself, at a quiet moment, or within two hours. When it happens again soon after, it waits longer each time.':
 +     m.pick?'It keeps to channel '+m.pick+', because you chose it. If it falls away, the other radio of your router takes over by itself.':
 +     l.kept?'Channel '+(l.channel||c(l.kept))+' was the best one, and is kept. If it falls away, the other radio of your router takes over by itself.':
 +     m.want?'It keeps to channel '+c(m.want)+', because that one was the best. If it falls away, the other radio of your router takes over by itself.':
@@ -10384,12 +10385,231 @@ index 0000000..20abad8
 +</script>
 +</body>
 +</html>
+diff --git a/internal/webui/meshback.go b/internal/webui/meshback.go
+new file mode 100644
+index 0000000..6f68457
+--- /dev/null
++++ b/internal/webui/meshback.go
+@@ -0,0 +1,101 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"context"
++	"log"
++	"slices"
++	"strconv"
++	"strings"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
++)
++
++// back brings the mesh back to the channel that somebody chose. Where the router hears radar it has to leave a
++// channel at once, and nobody may send there for half an hour. After that hostapd stays where it is.
++type back struct {
++	away  bool          // it was on another channel a minute ago as well
++	may   time.Time     // since then it may go back, and waits for a quiet minute
++	next  time.Time     // not before this
++	gap   time.Duration // twice as long after each time: a place with much radar must not lose the mesh all the time
++	done  time.Time     // the last time that it went back
++	bytes int64         // over the mesh, until the minute before
++}
++
++const (
++	quietly  = 75e6          // bytes in a minute, 10 Mbps: hardly anybody notices the change
++	notLater = 2 * time.Hour // where it is never quiet
++	calmFor  = 12 * time.Hour
++)
++
++// astray: the mesh is on the radio of the chosen channel, and that is on another one.
++func (s *Server) astray() bool {
++	pick := s.picked()
++	_, id, ch := s.meshLink()
++	return pick > 0 && id != "" && ch > 0 && openwrt.Group(ch) == openwrt.Group(pick) && !openwrt.SameBlock(ch, pick)
++}
++
++// goBack is asked once a minute.
++func (s *Server) goBack(b *back, now time.Time) {
++	iface, _, _ := s.meshLink()
++	var bytes int64
++	for _, f := range []string{"rx_bytes", "tx_bytes"} {
++		n, _ := strconv.ParseInt(s.read("/sys/class/net/"+iface+"/statistics/"+f), 10, 64)
++		bytes += n
++	}
++	last := bytes - b.bytes
++	b.bytes = bytes
++	if !s.astray() {
++		if b.away, b.may = false, (time.Time{}); now.Sub(b.done) > calmFor {
++			b.gap = 0
++		}
++		return
++	}
++	if !b.away {
++		b.away = true
++		return
++	}
++	host := s.routerHost()
++	if now.Before(b.next) || host == "" || s.best.busy() || s.speed.state().Doing != "" || s.doing().What != "" || !s.onAir() {
++		return
++	}
++	pick := s.picked()
++	if !s.mayUse(host, pick) { // the half hour is not over
++		b.may = time.Time{}
++		return
++	}
++	if b.may.IsZero() {
++		b.may = now
++	}
++	if (last < 0 || last > quietly) && now.Sub(b.may) < notLater {
++		return
++	}
++	b.gap = min(max(time.Hour, 2*b.gap), 8*time.Hour)
++	b.next, b.done, b.away, b.may = now.Add(b.gap), now, false, time.Time{}
++	ok := false
++	s.best.set(func(r *meshBest) {
++		if ok = r.Doing == "" && s.best.p.Doing == ""; ok {
++			*r = meshBest{Doing: "Going back to channel " + strconv.Itoa(pick)}
++		}
++	})
++	if ok {
++		log.Printf("WEB: the router had to leave channel %d, and may use it again: the mesh goes back", pick)
++		s.findBest(host, pick)
++	}
++}
++
++func (s *Server) onAir() bool {
++	way, _, _ := strings.Cut(s.read("/var/run/unifi-bridge"), " ")
++	return way == "air"
++}
++
++func (s *Server) mayUse(host string, channel int) bool {
++	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
++	defer cancel()
++	radios, err := s.askRouter(ctx, host, meshAsk{Do: "list"})
++	return err == nil && slices.ContainsFunc(radios, func(r meshRadio) bool {
++		return slices.ContainsFunc(r.Options, func(o openwrt.ChannelOption) bool { return openwrt.SameBlock(o.Channel, channel) })
++	})
++}
+diff --git a/internal/webui/meshback_test.go b/internal/webui/meshback_test.go
+new file mode 100644
+index 0000000..e611427
+--- /dev/null
++++ b/internal/webui/meshback_test.go
+@@ -0,0 +1,106 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++package webui
++
++import (
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/antoniocosta/unifi-openwrt/internal/openwrt"
++)
++
++// Radar on the channel that somebody chose: back to it when the half hour is over and it is quiet, and not again and again.
++func TestGoBack(t *testing.T) {
++	s, state := bridgeFor(t, map[string][2]float64{"low": {334, 129}, "high": {270, 62}}, "")
++	pick, on, barred, sets, keeps, sent := "52", 36, true, 0, 0, int64(0)
++	run := s.Run
++	s.Run = func(n string, a ...string) ([]byte, error) {
++		if strings.Join(a, " ") == "-q get "+pickKey {
++			return []byte(pick + "\n"), nil
++		}
++		b, err := run(n, a...)
++		if len(a) > 2 && a[2] == "link" && on == 52 {
++			b = []byte(strings.Replace(string(b), "5180", "5260", 1))
++		}
++		return b, err
++	}
++	hear := s.best.hear
++	s.best.hear = func(i, g string) {
++		hear(i, g)
++		b, _ := os.ReadFile(filepath.Join(s.Root, openwrt.ParentsFile))
++		var p openwrt.Parents
++		json.Unmarshal(b, &p)
++		p.List[0].Offers[0].Channel = on
++		b, _ = json.Marshal(p)
++		os.WriteFile(filepath.Join(s.Root, openwrt.ParentsFile), b, 0o644)
++	}
++	s.best.ask = func(a meshAsk) ([]meshRadio, error) {
++		switch a.Do {
++		case "set":
++			if !strings.HasSuffix(state(), "high") {
++				t.Error("the radio of the mesh itself changes")
++			}
++			sets++
++			on = a.Channel
++		case "keep":
++			keeps++
++		}
++		low := []openwrt.ChannelOption{{Channel: 36, DBm: 23}}
++		if !barred {
++			low = append(low, openwrt.ChannelOption{Channel: 52, DBm: 20})
++		}
++		return []meshRadio{{Section: "radio1", Group: "low", Channel: on, Width: 80, Options: low},
++			{Section: "radio2", Group: "high", Channel: 104, Width: 80, Options: []openwrt.ChannelOption{{Channel: 104, DBm: 26}}}}, nil
++	}
++	os.MkdirAll(s.path("/sys/class/net/phy0-sta0/statistics"), 0o755)
++	now, b := time.Now(), back{}
++	minutes := func(n int, bytes int64) {
++		for range n {
++			sent, now = sent+bytes, now.Add(time.Minute)
++			os.WriteFile(s.path("/sys/class/net/phy0-sta0/statistics/rx_bytes"), []byte(strconv.FormatInt(sent, 10)+"\n"), 0o644)
++			s.goBack(&b, now)
++		}
++	}
++	is := func(what string, n, channel int) {
++		t.Helper()
++		if sets != n || keeps != n || on != channel || !strings.HasSuffix(state(), "low") || s.best.r.Doing != "" || s.best.r.Error != "" {
++			t.Fatalf("%s: %d %d, on %d, %s, %+v", what, sets, keeps, on, state(), s.best.r)
++		}
++	}
++	minutes(30, 1e6)
++	is("the half hour", 0, 36)
++	barred = false
++	minutes(20, 500e6)
++	is("busy", 0, 36)
++	minutes(1, 1e6)
++	is("quiet", 1, 52)
++	minutes(10, 1e6)
++	is("there", 1, 52)
++	on = 36 // radar again
++	minutes(45, 1e6)
++	is("too soon", 1, 36)
++	minutes(10, 1e6)
++	is("after an hour", 2, 52)
++	on = 36
++	minutes(110, 1e6)
++	is("two hours now", 2, 36)
++	minutes(12, 500e6)
++	is("busy again", 2, 36)
++	minutes(5, 1e6)
++	is("the third time", 3, 52)
++	minutes(13*60, 1e6)
++	on = 36
++	minutes(125, 500e6)
++	is("never quiet", 4, 52)
++	on, pick = 36, ""
++	minutes(300, 1e6)
++	is("nothing chosen", 4, 36)
++	on, pick = 36, "100"
++	minutes(300, 1e6)
++	is("the other radio", 4, 36)
++}
 diff --git a/internal/webui/meshbest.go b/internal/webui/meshbest.go
 new file mode 100644
-index 0000000..8f5fdd4
+index 0000000..e67d36e
 --- /dev/null
 +++ b/internal/webui/meshbest.go
-@@ -0,0 +1,652 @@
+@@ -0,0 +1,653 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -10524,6 +10744,7 @@ index 0000000..8f5fdd4
 +		sides, now := s.meshSides()
 +		var found openwrt.Parents
 +		json.Unmarshal([]byte(s.read(openwrt.ParentsFile)), &found)
++		out["astray"] = s.astray()
 +		out["offers"], out["now"], out["hold"] = sides, now, max(0, found.Steer.Hold-time.Now().Unix())
 +	}
 +	answer(w, out)
@@ -12107,10 +12328,10 @@ index 0000000..add946b
 +}
 diff --git a/internal/webui/parentbest.go b/internal/webui/parentbest.go
 new file mode 100644
-index 0000000..21644fb
+index 0000000..9a7e64a
 --- /dev/null
 +++ b/internal/webui/parentbest.go
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,378 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -12449,6 +12670,7 @@ index 0000000..21644fb
 +// For a bridge it looks after the channels, and for a router after those that were tried.
 +func (s *Server) Tend() {
 +	linked, heard, night, radar := 0, -1, -1, -1
++	var b back
 +	for {
 +		time.Sleep(time.Minute)
 +		s.tendTry()
@@ -12460,6 +12682,7 @@ index 0000000..21644fb
 +				night = day
 +				s.nightly()
 +			}
++			s.goBack(&b, time.Now())
 +			continue
 +		}
 +		if _, id, _ := s.meshLink(); id == "" {
