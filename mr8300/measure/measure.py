@@ -109,6 +109,8 @@ def soft():
 def threads():
     """the threads that take the packets of the ethernet: which core they are on, and may be on"""
     r = {}
+    if read('/sys/class/net/eth0/threaded').strip() == '0':     # there are none, and looking costs time too
+        return r
     for p in glob.glob('/proc/[0-9]*'):
         if read(p + '/comm').startswith('napi/'):
             stat, status = read(p + '/stat').rsplit(')', 1)[-1].split(), read(p + '/status')

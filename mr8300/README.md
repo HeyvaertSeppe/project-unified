@@ -331,12 +331,14 @@ An access point does 400 Mbps to the router, but only 200 to the internet?
 From 1.0.25 on, the router can find out itself which way of sharing the network work over its four processor cores is the fastest, and keep it. You run it by SSH:
 
 1. Log in on the MR8300 with SSH and type: `python3 /usr/lib/gateway/ways.py`
-2. Each time it says so (8 times), start the internet speed test on the page of the access point behind the mesh.
-3. At the end it shows a table, and keeps the fastest way if it is at least 10 % faster than before. Otherwise everything stays as it was.
+2. Each time it says so (5 or 6 times), start the internet speed test on the page of the access point behind the mesh.
+3. At the end it shows a table, and keeps the fastest way if it is at least 10 % faster than the way of now. Otherwise everything stays as it was.
 
-It takes about 5 minutes. Nothing restarts, and the internet stays on.
+It takes about 4 minutes. Nothing restarts, and the internet stays on.
 
 Back to how it was: `python3 /usr/lib/gateway/ways.py back`
+
+**Why does it matter?** Where the ethernet of this router hands packets over, Linux cannot see yet which connection they belong to. So sharing them over two cores by connection gives everything to one core. The way *flows* (from 1.0.27) uses the four queues of the ethernet chip instead, which does divide them by connection.
 
 If the window is closed or you press Ctrl-C halfway, everything is put back as it was.
 

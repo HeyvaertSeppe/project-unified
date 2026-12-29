@@ -9,6 +9,9 @@
 #
 # That is the way "now". "ways.py" tries others on the router itself and keeps the fastest in /etc/gateway/cores:
 #	apart	core 3 only takes in, the other work is on the two cores that are not the mesh radio's (as version 1.0.22)
+#	flows	as apart, but each queue has one of the two cores. With both for all queues the kernel has to choose by connection, and it
+#		cannot read the packets here yet (its flow_dissector stops at ETH_P_XDSA): all look like one connection, so one core gets
+#		everything. The chip did divide them over the queues by connection
 #	one	as apart, but all that other work on core 1 alone: one core hands packets to Wi-Fi
 #	stay	a packet stays on the core that took it in; the four queues are on the three cores that are not the mesh radio's
 #	soft	as now, but the ethernet is emptied in its interrupt
@@ -34,7 +37,7 @@ f=$R/etc/gateway/cores
 [ -e "$R/tmp/cores.try" ] && f=$R/tmp/cores.try
 way=
 [ -r "$f" ] && read -r way _ < "$f"
-case $way in apart|one|stay|soft) ;; *) way=now ;; esac
+case $way in apart|flows|one|stay|soft) ;; *) way=now ;; esac
 
 # 1 = core 0, 2 = core 1, 4 = core 2, 8 = core 3. The radio of the mesh: PCIe on core 0, the built-in 5 GHz on core 2
 two=6 three="2 4 8" tx=4 free=4	# two cores, three without it; tx: besides core 1; free: for "one"
@@ -49,7 +52,7 @@ $1 ~ /^[0-9]+:$/ {
 	if (name ~ /ethernet:[rt]xq[0-9]+$/) {		# four of each are in use: rxq0, 2, 4, 6 and txq0, 4, 8, 12
 		rx = name ~ /:rxq/; q = name; sub(/.*q/, "", q); q = int(q / (rx ? 2 : 4))
 		if (way == "stay") m = c[q % 3 + 1]
-		else if (way == "apart") m = rx ? 8 : q % 2 ? tx : 2
+		else if (way == "apart" || way == "flows") m = rx ? 8 : q % 2 ? tx : 2
 		else if (way == "one") m = rx ? 8 : 2
 		else m = q % 2 ? 8 : 2
 	} else if (name == "ath10k_ahb") {		# 200 is 2.4 GHz, 201 is channel 36 to 64
@@ -62,12 +65,14 @@ $1 ~ /^[0-9]+:$/ {
 threaded=1 backlog=1000 wifi=a
 case $way in
 	apart) threaded=0 backlog=4000 wifi=$two ;;
+	flows) threaded=0 backlog=4000 wifi=$two ;;
 	one) threaded=0 backlog=4000 wifi=2 ;;
 	soft) threaded=0 ;;
 esac
 for q in "$R"/sys/class/net/eth0/queues/rx-*; do
 	case $way in
 		apart|one) put $wifi "$q/rps_cpus" ;;
+		flows) case "$q" in *[02468]) put 2 "$q/rps_cpus" ;; *) put $tx "$q/rps_cpus" ;; esac ;;
 		stay) put 0 "$q/rps_cpus" ;;
 		*) case "$q" in *[02468]) put 8 "$q/rps_cpus" ;; *) put 2 "$q/rps_cpus" ;; esac ;;
 	esac
@@ -80,7 +85,7 @@ put $backlog "$R/proc/sys/net/core/netdev_max_backlog"
 
 # the program of two steps, when it runs: apart from the core that takes in and from the radio
 m=f
-[ $way = apart ] && m=$two
+case $way in apart|flows) m=$two ;; esac
 [ $way = one ] && m=$free
 for p in $(grep -l -e -twostep "$R"/proc/[0-9]*/cmdline 2>/dev/null); do
 	p=${p%/cmdline}

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Which way of dividing the work over the four cores is the fastest here? The router finds out itself and keeps it.
 
-  python3 /usr/lib/gateway/ways.py          8 tests: press "Start" of the speed test on the page of the access point each time
+  python3 /usr/lib/gateway/ways.py          5 or 6 tests: press "Start" of the speed test on the page of the access point each time
   python3 /usr/lib/gateway/ways.py back     the normal way again (cores.sh; two steps stays as it is)
 
 It only changes what cores.sh sets and two steps, never the network, and puts all back when it does not end well.
@@ -13,7 +13,7 @@ CORES = os.environ.get('WAYS_CORES', '/usr/lib/gateway/cores.sh')
 DEAD = float(os.environ.get('WAYS_DEAD', 360))     # seconds without a sign of life: the helper puts all back
 KEPT, STEPS = ROOT + '/etc/gateway/cores', ROOT + '/etc/gateway/twostep'
 TRY, STATE, ALIVE, LOCK, COUNT = (ROOT + '/tmp/' + n for n in ('cores.try', 'ways.state', 'ways.alive', 'ways.lock', 'twostep.json'))
-WAYS = ('now', 'apart', 'one', 'stay', 'soft')
+WAYS = ('now', 'apart', 'flows', 'one', 'stay', 'soft')     # of cores.sh
 BUSY, QUIET, WAIT, BETTER = 80, 20, 300, 1.10
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 beats = 0
@@ -166,8 +166,8 @@ def name(c):
     return '%-5s two steps %s' % (c[0], 'on' if c[1] else 'off')
 
 
-def one(i, c):
-    """one of the 8 tests; None when it cannot be counted"""
+def one(i, c, of):
+    """one of the tests; None when it cannot be counted"""
     way, steps = c
     check = steps and not os.path.exists(STEPS)
     write(STEPS, (read(STEPS) or '') if steps else None)
@@ -175,7 +175,7 @@ def one(i, c):
     cores_sh()
     for _ in range(8):
         nap(0.5)
-    text = '%d of 8: start the speed test now.' % i
+    text = '%d of %d: start the speed test now.' % (i, of)
     for _ in range(3):
         say(text)
         r = measure(check)
@@ -184,7 +184,7 @@ def one(i, c):
                 i, name(c), r['mbps'], r['wan'], ' '.join('%.0f' % x for x in r['cpu']), radio(), r['lost'], r['soft'])
             say(line)
             return dict(r, line=line)
-        text = '%d of 8: %s' % (i, r)
+        text = '%d of %d: %s' % (i, of, r)
     say('%d. %s: could not be measured.' % (i, name(c)))
     return None
 
@@ -195,28 +195,32 @@ def average(results, c):
 
 
 def decide(results, now, best):
-    """the second round measured "now" and the best again: it wins with 10 % more than "now" on average"""
+    """the second round measured "now" (the way at the start) and the best again: it wins with 10 % more on average"""
     return best if best != now and len(results[best]) > 1 and average(results, best) >= BETTER * average(results, now) else now
 
 
-def tests(steps):
-    """the 8 tests; returns the winner, "now" when nothing is clearly better, and the lines for the table"""
-    results, lines, now = {}, [], ('now', steps)
+def plan(now):
+    """what to try after the way of now"""
+    return [c for c in (('apart', now[1]), ('flows', now[1]), ('flows', not now[1])) if c != now]
+
+
+def tests(now):
+    """all tests; returns the winner, "now" when nothing is clearly better, and the lines for the table"""
+    results, lines, others = {}, [], plan(now)
 
     def run(c):
-        r = one(len(lines) + 1, c)
+        r = one(len(lines) + 1, c, len(others) + 3)
         if r:
             results.setdefault(c, []).append(r)
         elif c == now:
-            raise Stop('The normal way could not be measured, so nothing can be compared.')
+            raise Stop('The way of now could not be measured, so nothing can be compared.')
         lines.append(r['line'] if r else '%d. %s: could not be measured.' % (len(lines) + 1, name(c)))
 
     def fastest():
         return max(results, key=lambda c: average(results, c))
 
-    for way in WAYS:
-        run((way, steps))
-    run((fastest()[0], not steps))
+    for c in [now] + others:
+        run(c)
     best = fastest()
     run(now)
     run(best)
@@ -286,6 +290,8 @@ def main(args):
         sys.exit('This does not have 4 cores. Nothing was changed.')
     was = {'token': '%d.%f' % (os.getpid(), time.time()), 'cores': read(KEPT), 'steps': read(STEPS)}
     steps = was['steps'] is not None
+    kept = (was['cores'] or '').strip()
+    now = (kept if kept in WAYS else 'now', steps)
     for s in SIGNALS:
         signal.signal(s, stopped)
     done = False
@@ -294,13 +300,13 @@ def main(args):
         nap(0)
         subprocess.Popen([sys.executable, os.path.abspath(__file__), 'guard', was['token']], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd='/')
-        say('8 tests, about 6 minutes. Each time this says so, press "Start" of the speed test on the page of the access point.')
-        winner, lines = tests(steps)
+        say('%d tests, about 4 minutes. Each time this says so, press "Start" of the speed test on the page of the access point.' % (len(plan(now)) + 3))
+        winner, lines = tests(now)
         for s in SIGNALS:
             signal.signal(s, signal.SIG_IGN)
-        if winner == ('now', steps):
+        if winner == now:
             restore(was)
-            end = 'No way is 10 % faster than the normal one: all stays as it was.'
+            end = 'No way is 10 %% faster than %s: all stays as it was.' % ' '.join(name(now).split())
         else:
             write(KEPT, None if winner[0] == 'now' else winner[0] + '\n')
             write(STEPS, (was['steps'] or '') if winner[1] else None)
@@ -310,7 +316,7 @@ def main(args):
             end = 'Kept: %s.' % ' '.join(name(winner).split())
         done = True
         say('\n'.join(['', '===== copy from here ====='] + lines + [end, '===== to here =====']))
-        if winner != ('now', steps):
+        if winner != now:
             say('To go back: python3 /usr/lib/gateway/ways.py back' + (
                 '' if winner[1] == steps else ', and turn two steps %s again in the page of the router.' % ('on' if steps else 'off')))
     except Exception as e:

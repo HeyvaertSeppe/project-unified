@@ -673,6 +673,7 @@ class Mr8300(unittest.TestCase):
                 a, b, c = three
                 want = {"now": fresh, "other": fresh,
                         "apart": ([tx[0], "8", tx[1], "8", tx[0], "8", tx[1], "8"], [two] * 4, two, "0", "4000", uow(two)),
+                        "flows": ([tx[0], "8", tx[1], "8", tx[0], "8", tx[1], "8"], tx * 2, two, "0", "4000", uow(two)),
                         # interrupts: txq and rxq of ring 0, 1, 2, 3; threads: what takes in 3, sent 3, 2, 2, 1, 1, 0, 0
                         "stay": ([a, a, b, b, c, c, a, a], ["0"] * 4, "a", "1", "1000", dict(uow("f"), **napi([a, a, c, c, b, b, a, a]))),
                         "one": (["2", "8", "2", "8", "2", "8", "2", "8"], ["2"] * 4, "2", "0", "4000", uow(two == "6" and "4" or "1")),
@@ -731,6 +732,30 @@ class Mr8300(unittest.TestCase):
             self.assertRaises(ways.Stop, ways.measure, False)
         finally:
             ways.nap, ways.sent, ways.time, ways.counters, ways.handed = old
+        # from the first test to the last, with made-up numbers: what is tried, and what is kept
+        for kept, fast, count, keeps, steps in (("apart", {"flows": 400}, 5, "flows\n", True), ("apart", {}, 5, "apart\n", True), ("", {"apart": 300}, 6, "apart\n", True),
+                                                ("one", {}, 6, "one\n", True), ("flows", {"now": 900}, 5, "flows\n", True), ("apart", {"off": 500}, 5, "flows\n", False)):
+            with tempfile.TemporaryDirectory() as d:
+                os.makedirs(d + "/etc/gateway")
+                os.makedirs(d + "/tmp")
+                open(d + "/etc/gateway/twostep", "w").close()
+                if kept:
+                    open(d + "/etc/gateway/cores", "w").write(kept + "\n")
+                open(d + "/cores.sh", "w").write("exit 0\n")
+                code = ("import sys, ways\nways.links = lambda: [1]\n"
+                        "ways.read = lambda n, r=ways.read: 'cpu0\\ncpu1\\ncpu2\\ncpu3\\n' if n == '/proc/stat' else r(n)\n"
+                        "ways.nap, ways.radio = lambda s: None, lambda: 0\n"
+                        "def measure(check):\n    w = ways.read(ways.TRY).strip(); fast = %r\n"
+                        "    v = fast.get('off') if not ways.os.path.exists(ways.STEPS) and 'off' in fast else fast.get(w, 200)\n"
+                        "    return {'mbps': v, 'wan': v, 'cpu': [1, 2, 3, 4], 'lost': 0, 'soft': 0}\n"
+                        "ways.measure = measure\nways.main([])\n") % fast
+                r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, cwd=os.path.join(HERE, "../mr8300/files/usr/lib/gateway"),
+                                   env=dict(os.environ, WAYS_ROOT=d, WAYS_CORES=d + "/cores.sh", WAYS_DEAD="2", PYTHONDONTWRITEBYTECODE="1"))
+                self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+                self.assertIn("%d tests, about" % count, r.stdout)
+                self.assertEqual(r.stdout.count("of %d: start the speed test now." % count), count, r.stdout)
+                self.assertIn("Kept: flows" if keeps == "flows\n" and kept != "flows" else "Kept: apart" if not kept else "No way is 10 % faster than", r.stdout)
+                self.assertEqual((open(d + "/etc/gateway/cores").read(), os.path.exists(d + "/etc/gateway/twostep"), os.path.exists(d + "/tmp/cores.try")), (keeps, steps, False), r.stdout)
         # an error in the middle: all is as before, also two steps
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(d + "/etc/gateway")
@@ -740,7 +765,7 @@ class Mr8300(unittest.TestCase):
             env = dict(os.environ, WAYS_ROOT=d, WAYS_CORES=d + "/cores.sh", PYTHONDONTWRITEBYTECODE="1")
             code = ("import sys, ways\nways.links = lambda: [1]\nways.sent = lambda: 0\n"
                     "ways.read = lambda n, r=ways.read: 'cpu0\\ncpu1\\ncpu2\\ncpu3\\n' if n == '/proc/stat' else r(n)\n"
-                    "def bad(i, c):\n    ways.write(ways.STEPS, ''); ways.write(ways.KEPT, 'x'); ways.write(ways.TRY, 'apart'); raise OSError('broken')\n"
+                    "def bad(i, c, of):\n    ways.write(ways.STEPS, ''); ways.write(ways.KEPT, 'x'); ways.write(ways.TRY, 'apart'); raise OSError('broken')\n"
                     "ways.one = bad\nways.main([])\n")
             r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30,
                                cwd=os.path.join(HERE, "../mr8300/files/usr/lib/gateway"))
