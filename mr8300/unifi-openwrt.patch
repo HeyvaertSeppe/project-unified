@@ -5403,7 +5403,7 @@ index 0000000..31c66ef
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index b9b93e1..2fc207c 100644
+index ded78e0..83e4ced 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
 @@ -376,8 +376,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)

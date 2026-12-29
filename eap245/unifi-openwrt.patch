@@ -9297,7 +9297,7 @@ index 0000000..6d35aa8
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..b9b93e1
+index 0000000..ded78e0
 --- /dev/null
 +++ b/internal/webui/index.html
 @@ -0,0 +1,801 @@
@@ -9572,7 +9572,7 @@ index 0000000..b9b93e1
 +     <p class="note bad" id="sbad" role="alert" hidden></p>
 +     <div class="row"><button id="sgo2">Start</button><button class="quiet" id="sgo3" hidden>Only to your router</button></div>
 +     <p class="soft foot" id="smesh" hidden>"Only to your router" leaves the internet out. So it shows how fast the mesh or the cable between the two is.</p>
-+     <p class="soft foot">The other side is a server of <a href="https://speed.cloudflare.com" target="_blank" rel="noreferrer noopener">Cloudflare</a>, close to you. It sees your internet address, as every website does. One test uses the data that fits in 20 seconds: on a line of 100 Mbps some 250 MB.</p>
++     <p class="soft foot">The other side is the nearest public server of <a href="https://librespeed.org" target="_blank" rel="noreferrer noopener">LibreSpeed</a>, or another one when it refuses. It sees your internet address, as every website does. One test uses the data that fits in 20 seconds: on a line of 100 Mbps some 250 MB.</p>
 +    </div>
 +   </section>
 +
@@ -12528,13 +12528,14 @@ index 0000000..79e6a66
 +}
 diff --git a/internal/webui/speed.go b/internal/webui/speed.go
 new file mode 100644
-index 0000000..a1b8844
+index 0000000..d1a5368
 --- /dev/null
 +++ b/internal/webui/speed.go
-@@ -0,0 +1,563 @@
+@@ -0,0 +1,669 @@
 +package webui
 +
 +import (
++	"cmp"
 +	"context"
 +	"encoding/json"
 +	"errors"
@@ -12545,6 +12546,7 @@ index 0000000..a1b8844
 +	"net/http"
 +	"net/http/httptrace"
 +	"os"
++	"slices"
 +	"strconv"
 +	"strings"
 +	"sync"
@@ -12552,10 +12554,12 @@ index 0000000..a1b8844
 +	"time"
 +)
 +
-+// The speed test: how fast this device itself reaches the internet, against
-+// the servers of Cloudflare's own test (speed.cloudflare.com). Ookla does not
-+// allow its program on routers. The data are zeros and are thrown away, so
-+// this goes without encryption: that would only measure the processor.
++// The speed test: how fast this device itself reaches the internet, against the
++// nearest public server of LibreSpeed (librespeed.org). When that one refuses or
++// is gone the next one takes over, and at last Cloudflare (speed.cloudflare.com),
++// which wants a pause after some tests. Ookla does not allow its program on
++// routers. The data are thrown away, so this goes without encryption: that would
++// only measure the processor.
 +
 +const (
 +	speedHost  = "http://speed.cloudflare.com/__"
@@ -12564,6 +12568,14 @@ index 0000000..a1b8844
 +	speedUp    = 10000000  //
 +	speedMost  = 600000000 // for one direction, so that a very fast line does not cost gigabytes
 +)
++
++// speedServers: those of LibreSpeed's public list that also answer without encryption.
++var speedServers = []string{
++	"http://ams.speedtest.clouvider.net/backend/", "http://lon.speedtest.clouvider.net/backend/", "http://fra.speedtest.clouvider.net/backend/",
++	"http://atl.speedtest.clouvider.net/backend/", "http://chi.speedtest.clouvider.net/backend/", "http://la.speedtest.clouvider.net/backend/",
++}
++
++func libre(host string) bool { return strings.HasSuffix(host, "/backend/") }
 +
 +type speedResult struct {
 +	Doing   string  `json:"doing"` // "", "ping", "wait", "down" or "up"
@@ -12604,6 +12616,68 @@ index 0000000..a1b8844
 +
 +	router   bool
 +	routerAt time.Time
++
++	near   []string // the servers, the first one is used: the same for a day, so that tests can be compared
++	nearAt time.Time
++}
++
++// servers gives them with the nearest first; one that does not answer is left out.
++func (t *speed) servers(ctx context.Context, c *http.Client) []string {
++	t.mu.Lock()
++	near, at := slices.Clone(t.near), t.nearAt
++	t.mu.Unlock()
++	if len(near) > 1 && time.Since(at) < 24*time.Hour {
++		return near
++	}
++	in, cancel := context.WithTimeout(ctx, 3*time.Second)
++	defer cancel()
++	type found struct {
++		host string
++		took time.Duration
++	}
++	all := make(chan found, len(speedServers))
++	for _, h := range speedServers {
++		go func() {
++			var took time.Duration
++			for range 2 { // the second time without looking up the name
++				began := time.Now()
++				a, err := ask(in, c, "GET", h+"empty.php", nil, 0)
++				if err != nil {
++					took = 0
++					break
++				}
++				io.Copy(io.Discard, a.Body)
++				a.Body.Close()
++				took = time.Since(began)
++			}
++			all <- found{h, took}
++		}()
++	}
++	var l []found
++	for range speedServers {
++		if f := <-all; f.took > 0 {
++			l = append(l, f)
++		}
++	}
++	slices.SortFunc(l, func(a, b found) int { return cmp.Compare(a.took, b.took) })
++	near = nil
++	for _, f := range l {
++		near = append(near, f.host)
++	}
++	near = append(near, speedHost)
++	t.mu.Lock()
++	t.near, t.nearAt, t.conns = slices.Clone(near), time.Now(), nil // the connections were not of the test
++	t.mu.Unlock()
++	return near
++}
++
++// past: this server did not do it, the next one goes first from now on.
++func (t *speed) past(host string) {
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	if i := slices.Index(t.near, host); i >= 0 {
++		t.near = append(slices.Delete(t.near, i, i+1), host)
++	}
 +}
 +
 +func (t *speed) state() speedResult { t.mu.Lock(); defer t.mu.Unlock(); return t.r }
@@ -12766,9 +12840,6 @@ index 0000000..a1b8844
 +
 +func (t *speed) run(ctx context.Context, cpu func() cores) {
 +	host, warm, count, pause := t.host, t.warm, t.count, t.pause
-+	if host == "" {
-+		host = speedHost
-+	}
 +	if count == 0 {
 +		warm, count, pause = 2*time.Second, 8*time.Second, 3*time.Second
 +	}
@@ -12800,6 +12871,12 @@ index 0000000..a1b8844
 +	defer tr.CloseIdleConnections()
 +	c := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 +
++	var others []string // that can take over
++	if host == "" {
++		l := t.servers(ctx, c)
++		host, others = l[0], l[1:]
++		tr.CloseIdleConnections()
++	}
 +	once := func() error {
 +		t.set(func(r *speedResult) {
 +			r.Doing, r.Percent, r.Now, r.Down, r.Up, r.Late, r.Told, r.Sent, r.Gone, r.Queue, r.Full = "ping", 0, 0, 0, 0, 0, false, 0, 0, 0, 0
@@ -12830,11 +12907,22 @@ index 0000000..a1b8844
 +	var err error
 +	for try := 1; ; try++ {
 +		var no refused
-+		if err = once(); err == nil || ctx.Err() != nil || errors.As(err, &no) || try == 5 {
++		if err = once(); err == nil || ctx.Err() != nil {
 +			break
 +		}
-+		log.Printf("WEB: speed test, try %d: %v", try, err)
++		says := errors.As(err, &no)
++		if (says || try == 5) && len(others) == 0 || try > 10 {
++			break
++		}
++		log.Printf("WEB: speed test, try %d: %s: %v", try, host, err)
 +		tr.CloseIdleConnections()
++		if len(others) > 0 && (says || try > 1) { // once may be the mesh, twice is the server
++			t.past(host)
++			host, others = others[0], others[1:]
++			if says {
++				continue
++			}
++		}
 +		t.set(func(r *speedResult) { r.Doing, r.Now, r.Dropped = "wait", 0, true })
 +		select {
 +		case <-ctx.Done():
@@ -12912,6 +13000,17 @@ index 0000000..a1b8844
 +	return a, nil
 +}
 +
++// speedURL: where to get about that many bytes.
++func speedURL(host string, size int) string {
++	switch {
++	case !libre(host):
++		return host + "down?bytes=" + strconv.Itoa(size)
++	case size == 0:
++		return host + "empty.php"
++	}
++	return host + "garbage.php?ckSize=" + strconv.Itoa(size>>20)
++}
++
 +// ping: the shortest time between a question and its answer, on a connection that is there already.
 +func (t *speed) ping(ctx context.Context, c *http.Client, host string) (float64, error) {
 +	best := time.Hour
@@ -12919,7 +13018,7 @@ index 0000000..a1b8844
 +		var sent, first time.Time
 +		x := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { sent = time.Now() },
 +			GotFirstResponseByte: func() { first = time.Now() }})
-+		a, err := ask(x, c, "GET", host+"down?bytes=0", nil, 0)
++		a, err := ask(x, c, "GET", speedURL(host, 0), nil, 0)
 +		if err != nil {
 +			return 0, err
 +		}
@@ -12934,10 +13033,13 @@ index 0000000..a1b8844
 +
 +func get(ctx context.Context, c *http.Client, host string, n *atomic.Int64) error {
 +	size := speedDown
++	if libre(host) { // it makes a new connection each time, so once for all
++		size = speedMost / speedLines
++	}
 +	for {
-+		a, err := ask(ctx, c, "GET", host+"down?bytes="+strconv.Itoa(size), nil, 0)
++		a, err := ask(ctx, c, "GET", speedURL(host, size), nil, 0)
 +		var no refused
-+		if errors.As(err, &no) && no == http.StatusForbidden && size > 1000000 { // too much for one
++		if errors.As(err, &no) && no == http.StatusForbidden && !libre(host) && size > 1000000 { // too much for one
 +			size /= 5
 +			continue
 +		}
@@ -12976,8 +13078,12 @@ index 0000000..a1b8844
 +}
 +
 +func put(ctx context.Context, c *http.Client, host string, n *atomic.Int64) error {
++	to, size := host+"up", int64(speedUp)
++	if libre(host) {
++		to, size = host+"empty.php", 2000000 // more is refused
++	}
 +	for {
-+		a, err := ask(ctx, c, "POST", host+"up", &zeros{speedUp, n}, speedUp)
++		a, err := ask(ctx, c, "POST", to, &zeros{size, n}, size)
 +		if err != nil {
 +			return err
 +		}
@@ -13097,10 +13203,10 @@ index 0000000..a1b8844
 +}
 diff --git a/internal/webui/speed_test.go b/internal/webui/speed_test.go
 new file mode 100644
-index 0000000..e9630d1
+index 0000000..c53713e
 --- /dev/null
 +++ b/internal/webui/speed_test.go
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,339 @@
 +package webui
 +
 +import (
@@ -13382,6 +13488,63 @@ index 0000000..e9630d1
 +	if a := x.told(); a != (tcpTold{}) {
 +		t.Fatal("a closed one", a)
 +	}
++}
++
++// The nearest server is used and kept; one that refuses, or is gone, hands over to the next.
++func TestSpeedServers(t *testing.T) {
++	var mu sync.Mutex
++	asked := map[string]int{}
++	make1 := func(name string, late time.Duration, status func() int) string {
++		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			if r.URL.Path == "/backend/garbage.php" {
++				mu.Lock()
++				asked[name]++
++				mu.Unlock()
++				if s := status(); s != 200 {
++					w.WriteHeader(s)
++					return
++				}
++				for b := make([]byte, 50000); ; time.Sleep(5 * time.Millisecond) {
++					if _, err := w.Write(b); err != nil {
++						return
++					}
++				}
++			}
++			if r.Method == "POST" {
++				io.Copy(io.Discard, r.Body)
++			}
++			time.Sleep(late)
++		}))
++		t.Cleanup(h.Close)
++		return h.URL + "/backend/"
++	}
++	status := 200
++	is := func() int { mu.Lock(); defer mu.Unlock(); return status }
++	near, far := make1("near", 0, is), make1("far", 60*time.Millisecond, func() int { return 200 })
++	old := speedServers
++	defer func() { speedServers = old }()
++	speedServers = []string{"http://127.0.0.1:1/backend/", far, near}
++	x := &speed{pause: 100 * time.Millisecond, warm: 200 * time.Millisecond, count: 600 * time.Millisecond}
++	run := func(n, f bool) {
++		t.Helper()
++		clear(asked)
++		x.r = speedResult{}
++		x.run(context.Background(), func() cores { return nil })
++		if r := x.state(); r.Error != "" || r.Down <= 0 || r.Up <= 0 || r.Ping <= 0 || asked["near"] > 0 != n || asked["far"] > 0 != f {
++			t.Fatalf("%+v %v", r, asked)
++		}
++	}
++	run(true, false)
++	if len(x.near) != 3 || x.near[2] != speedHost {
++		t.Fatal(x.near)
++	}
++	mu.Lock()
++	status = 429
++	mu.Unlock()
++	run(true, true)
++	run(false, true) // and it stays there
++	x.near = []string{"http://127.0.0.1:1/backend/", far}
++	run(false, true)
 +}
 diff --git a/internal/webui/speedconn.go b/internal/webui/speedconn.go
 new file mode 100644
