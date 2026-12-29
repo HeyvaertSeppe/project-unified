@@ -2,9 +2,11 @@
 """Where do packets wait or get lost between the internet and the mesh? Runs on the MR8300 while a speed test
 runs behind the mesh. It only looks: it changes no setting and leaves nothing behind.
 
-  wget -qO- https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/mr8300/measure/measure.py | python3 -
+  wget -qO- https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/mr8300/measure/measure.py | python3 - functions
+
+The word "functions" adds which kernel functions keep the four cores busy: a small kernel module is put in for those seconds only.
 """
-import array, fcntl, glob, os, re, socket, struct, subprocess, sys, time
+import array, bisect, fcntl, glob, os, re, signal, socket, struct, subprocess, sys, time
 
 MIN = int(os.environ.get('MIN', 100))   # Mbps from which on it counts as a speed test
 SECONDS = int(os.environ.get('SECONDS', 6))
@@ -130,7 +132,147 @@ def look(dev):
     return r
 
 
-def main():
+# The functions part: only with the word "functions", only with kernel 6.12.122 of this router. The files are in this folder.
+FUNC_KERNEL, FUNC_MACHINE = '6.12.122', 'armv7l'
+FUNC_FOLDER = 'https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/mr8300/measure'
+FUNC_SUMS = {'uowprof.ko': '9260e5a58dbf8f142f1a254402daf58e67242368da84675df1f1e557b651cede',
+             'map.gz': 'e506d9d39a6cbdd5e09d1e0640202d21c2051dfd152ab5de53a3a612dfe5d9c4'}
+PROC, SYS = os.environ.get('UOW_PROC', '/proc'), os.environ.get('UOW_SYS', '/sys')
+VAR, TMP = os.environ.get('UOW_VAR', '/var/run'), os.environ.get('UOW_TMP', '/tmp')
+HOT = re.compile(r'dma_cache|blast_|mem(cpy|set|move)|csum|_raw_spin|local_bh|_raw_write|_raw_read|kfree|kmem_cache')
+
+
+class Functions:
+    def __init__(self):
+        self.base = os.environ.get('U', FUNC_FOLDER)
+        self.dir, self.table, self.mods, self.memo = None, {}, [], {}
+        self.ours = self.on = False
+
+    def left_out(self, why):
+        print('functions: left out, ' + why, flush=True)
+
+    def fetch(self):
+        u = os.uname()
+        kernel, machine = os.environ.get('UOW_KERNEL', u.release), os.environ.get('UOW_MACHINE', u.machine)
+        if (kernel, machine) != (FUNC_KERNEL, FUNC_MACHINE):
+            return self.left_out('this is kernel %s on %s; it is made for %s on %s' % (kernel, machine, FUNC_KERNEL, FUNC_MACHINE))
+        try:
+            self.dir = '%s/uowprof.%d' % (TMP, os.getpid())
+            os.mkdir(self.dir)
+        except OSError:
+            return self.left_out('there is no room in %s' % TMP)
+        for f in ('uowprof.ko', 'map.gz'):
+            try:
+                got = subprocess.run(['wget', '-qO', self.dir + '/' + f, self.base + '/' + f], timeout=300).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                got = False
+            if not got:
+                return self.left_out('could not get ' + f)
+            if (run('sha256sum', self.dir + '/' + f).split() or [''])[0] != FUNC_SUMS[f]:
+                return self.left_out(f + ' is not the file it should be')
+        try:
+            text = subprocess.run(['gunzip', '-c', self.dir + '/map.gz'], stdout=subprocess.PIPE, text=True, timeout=300).stdout
+        except (OSError, subprocess.SubprocessError):
+            return self.left_out('could not unpack the names')
+        for line in text.split('\n'):
+            f = line.split()
+            if len(f) == 3:
+                t = self.table.setdefault(f[0], ([], []))
+                t[0].append(int(f[1]))
+                t[1].append(f[2])
+        new = read(VAR + '/wifi-driver').strip() == 'new'     # our newer driver is called ath10k_core+ in the names
+        for line in read(PROC + '/modules').split('\n'):
+            f = line.split()
+            if len(f) >= 6:
+                self.mods.append((f[0] + '+' if new and f[0].startswith('ath10k') else f[0], int(f[5], 16), int(f[1])))
+
+    def load(self, seconds):
+        if not self.table:
+            return
+        if os.path.exists(SYS + '/module/uowprof'):
+            return self.left_out('it runs already in another window')
+        self.ours = True
+        try:
+            self.on = subprocess.run(['insmod', self.dir + '/uowprof.ko', 'seconds=%d' % seconds], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            self.on = False
+        if not self.on:
+            self.left_out('the kernel did not take uowprof.ko')
+
+    def find(self, p):
+        """the function that holds address p, as "module:function" (the module's name as in the map)"""
+        if p not in self.memo:
+            k, o = '-', p
+            for m, base, size in self.mods:
+                if base <= p < base + size:
+                    k, o = m, p - base
+                    break
+            t = self.table.get(k)
+            if not t or o < t[0][0]:
+                self.memo[p] = '?' if k == '-' else k
+            else:
+                self.memo[p] = (k + ':' if k != '-' else '') + t[1][bisect.bisect_right(t[0], o) - 1]
+        return self.memo[p]
+
+    def label(self, at):
+        return '(unknown)' if at == 0 else '(in a program)' if at == 1 else self.find(at)
+
+    def report(self):
+        if not self.on:
+            return
+        cores = {}
+        for line in read(PROC + '/uowprof').split('\n'):
+            f = line.split()
+            if len(f) == 4 and all(x.isdigit() for x in f):
+                cores.setdefault(int(f[0]), []).append((int(f[1]), int(f[2]), int(f[3])))
+        callers, total, comm = {}, 0, {}
+        print('\nfunctions: where the cores were (functions with 2 % and more of the looks of a core)')
+        for c in sorted(cores):
+            looks = cores[c]
+            n, count, turn = len(looks), {}, {}
+            total += n
+            for at, by, pid in looks:
+                if at > 1:
+                    f = self.find(at)
+                    count[f] = count.get(f, 0) + 1
+                    if HOT.search(f) and self.label(by) != f:
+                        g = f + ' <- ' + self.label(by)
+                        callers[g] = callers.get(g, 0) + 1
+                if pid:
+                    if pid not in comm:
+                        comm[pid] = read('%s/%d/comm' % (PROC, pid)).strip() or '?'
+                    turn[comm[pid]] = turn.get(comm[pid], 0) + 1
+            print('core %d, %d looks: idle %.1f %%, in programs %.1f %%' % (
+                c, n, 100.0 * sum(1 for a, b, p in looks if p == 0) / n, 100.0 * sum(1 for a, b, p in looks if a == 1) / n))
+            for f, k in [x for x in sorted(count.items(), key=lambda x: -x[1]) if x[1] * 50 >= n][:14]:
+                print('  %5.1f %% %s' % (100.0 * k / n, f))
+            if turn:
+                print('  who had the turn: ' + ', '.join('%.1f %% %s' % (100.0 * k / n, name) for name, k in
+                                                       sorted(turn.items(), key=lambda x: -x[1])[:5]))
+        print('who called it (functions that lock, copy, sum or clean the cache):')
+        for g, k in [x for x in sorted(callers.items(), key=lambda x: -x[1]) if x[1] * 250 >= total][:15]:
+            print('  %5.1f %% %s' % (100.0 * k / total, g))
+
+    def close(self):
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        if self.ours and os.path.exists(SYS + '/module/uowprof'):
+            try:
+                if subprocess.run(['rmmod', 'uowprof'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode:
+                    print('functions: could not remove uowprof; remove it with: rmmod uowprof', flush=True)
+            except (OSError, subprocess.SubprocessError):
+                print('functions: could not remove uowprof; remove it with: rmmod uowprof', flush=True)
+        if self.dir:
+            try:
+                for f in os.listdir(self.dir):
+                    os.remove(self.dir + '/' + f)
+                os.rmdir(self.dir)
+            except OSError:
+                pass
+
+
+def main(fn=None):
     if not children():
         sys.exit('No access point is on the mesh of this router now.')
     print('NOW START THE SPEED TEST (on the page of the access point, or on a computer behind it). This waits for it, 3 minutes at most.', flush=True)
@@ -146,7 +288,10 @@ def main():
                 dev = d
         before = now
     time.sleep(1.5)
-    a, waiting, seen, base = look(dev), [], {}, time.monotonic()
+    a = look(dev)
+    if fn:
+        fn.load(SECONDS)
+    waiting, seen, base = [], {}, time.monotonic()
     while time.monotonic() - base < SECONDS:
         time.sleep(0.4)
         waiting.append(station(dev).get('q qsz-pkt', 0))
@@ -186,7 +331,27 @@ def main():
             print('%s: %s' % (p, ', '.join('%s %d' % i for i in odd.items())))
     flows = read('/proc/net/nf_conntrack').split('\n')
     print('connections %d, on the fast path %d' % (len(flows) - 1, sum('OFFLOAD' in f for f in flows)))
+    if fn:
+        fn.report()
     print('===== to here =====')
 
 
-main()
+def entry():
+    fn = Functions() if 'functions' in sys.argv[1:] else None
+    if fn:
+        def stop(sig, frame):
+            sys.exit('stopped by signal %d' % sig)
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, stop)
+    try:
+        if fn:
+            fn.fetch()
+        main(fn)
+    finally:
+        if fn:
+            fn.close()
+
+
+if __name__ == '__main__':
+    entry()
+

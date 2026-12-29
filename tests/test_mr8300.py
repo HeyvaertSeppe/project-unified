@@ -617,6 +617,138 @@ class Mr8300(unittest.TestCase):
                 self.assertEqual(os.readlink(d + link), "/usr/lib/gateway/cores.sh")
         self.assertIn("cores.sh setup", open(os.path.join(HERE, "../mr8300/files/etc/init.d/gateway")).read())
 
+    def test_the_ways_of_cores_sh(self):
+        """What ways.py tries: every way, for both radios, and from any way to any other."""
+        names = ["ethernet:txq0", "ethernet:rxq0", "ethernet:txq4", "ethernet:rxq2", "ethernet:txq8", "ethernet:rxq4", "ethernet:txq12", "ethernet:rxq6"]
+        script = os.path.join(HERE, "../mr8300/files/usr/lib/gateway/cores.sh")
+        for radio, two, three in ("soc/40000000.pci/pci0000:00", "6", ["2", "4", "8"]), ("soc/a800000.wifi", "3", ["1", "2", "8"]):
+            with tempfile.TemporaryDirectory() as d:
+                def put(name, text):
+                    os.makedirs(os.path.dirname(d + name), exist_ok=True)
+                    open(d + name, "w").write(text + "\n")
+                put("/proc/interrupts", "\n".join("%3d:  0  0  0  0  GIC-0 %d Level  c080000.%s" % (30 + i, i, n) for i, n in enumerate(names)))
+                for i in range(8):
+                    put("/proc/irq/%d/smp_affinity" % (30 + i), "f")
+                put("/sys/bus/cpu/devices/cpu3/online", "1")
+                for q in range(4):
+                    put("/sys/class/net/eth0/queues/rx-%d/rps_cpus" % q, "0")
+                os.makedirs(d + "/sys/devices/" + radio + "/ieee80211/phy1")
+                put("/sys/class/net/phy1-ap4.sta1/queues/rx-0/rps_cpus", "0")
+                os.symlink(d + "/sys/devices/" + radio + "/ieee80211/phy1", d + "/sys/class/net/phy1-ap4.sta1/phy80211")
+                put("/sys/class/net/eth0/threaded", "1")
+                put("/proc/sys/net/core/netdev_max_backlog", "1000")
+                os.makedirs(d + "/etc/gateway")
+                os.makedirs(d + "/tmp")
+                # the threads of the ethernet: for what was sent (queue 3 first), and what takes in
+                eth = dict(zip((990, 991, 1000, 1001, 1002, 1003, 1004, 1005), ("eth0-12", "eth0-0", "eth0-11", "eth0-0", "eth0-10", "eth0-0", "eth0-9", "eth0-0")))
+                for pid, name in eth.items():
+                    put("/proc/%d/comm" % pid, "napi/" + name)
+                put("/proc/200/comm", "uow")
+                put("/proc/200/cmdline", "/usr/bin/uow\0-twostep\0")
+                os.makedirs(d + "/proc/200/task/200")
+                os.makedirs(d + "/proc/200/task/201")
+                put("/bin/taskset", '#!/bin/sh\necho "$2 $3" >> "$CORES_ROOT/pinned"')
+                os.chmod(d + "/bin/taskset", 0o755)
+                env = dict(os.environ, CORES_ROOT=d, PATH=d + "/bin:" + os.environ["PATH"])
+                read = lambda name: open(d + name).read().strip()
+
+                def run(way, where="/tmp/cores.try"):
+                    for f in "/tmp/cores.try", "/etc/gateway/cores", "/pinned":
+                        if os.path.exists(d + f):
+                            os.remove(d + f)
+                    if way:
+                        put(where, way)
+                    r = subprocess.run(["sh", script], env=env, capture_output=True, text=True)
+                    self.assertEqual((r.returncode, r.stdout + r.stderr), (0, ""))
+                    return ([read("/proc/irq/%d/smp_affinity" % (30 + i)) for i in range(8)],
+                            [read("/sys/class/net/eth0/queues/rx-%d/rps_cpus" % q) for q in range(4)], read("/sys/class/net/phy1-ap4.sta1/queues/rx-0/rps_cpus"),
+                            read("/sys/class/net/eth0/threaded"), read("/proc/sys/net/core/netdev_max_backlog"),
+                            dict(l.split()[::-1] for l in read("/pinned").split("\n")))
+                fresh = run(None)
+                uow = lambda m: {"200": m, "201": m}
+                napi = lambda masks: {str(p): m for p, m in zip(eth, masks)}
+                self.assertEqual(fresh, (["2", "2", "8", "8", "2", "2", "8", "8"], ["8", "2", "8", "2"], "a", "1", "1000",
+                                         dict(uow("f"), **napi(["8", "8", "2", "2", "8", "8", "2", "2"]))))
+                tx = ["2", two == "6" and "4" or "1"]
+                a, b, c = three
+                want = {"now": fresh, "other": fresh,
+                        "apart": ([tx[0], "8", tx[1], "8", tx[0], "8", tx[1], "8"], [two] * 4, two, "0", "4000", uow(two)),
+                        # interrupts: txq and rxq of ring 0, 1, 2, 3; threads: what takes in 3, sent 3, 2, 2, 1, 1, 0, 0
+                        "stay": ([a, a, b, b, c, c, a, a], ["0"] * 4, "a", "1", "1000", dict(uow("f"), **napi([a, a, c, c, b, b, a, a]))),
+                        "one": (["2", "8", "2", "8", "2", "8", "2", "8"], ["2"] * 4, "2", "0", "4000", uow(two == "6" and "4" or "1")),
+                        "soft": (fresh[0], fresh[1], "a", "0", "1000", uow("f"))}
+                for x in want:
+                    for y in want:
+                        self.assertEqual(run(x), want[x], x)
+                        self.assertEqual(run(y), want[y], x + " -> " + y)
+                # what is kept counts without a trial, and a trial goes before it
+                self.assertEqual(run("soft", "/etc/gateway/cores"), want["soft"])
+                put("/tmp/cores.try", "stay")
+                subprocess.run(["sh", script], env=env, check=True)
+                self.assertEqual(read("/sys/class/net/eth0/queues/rx-0/rps_cpus"), "0")
+
+    def test_ways_decides_counts_and_puts_back(self):
+        sys.path.insert(0, os.path.join(HERE, "../mr8300/files/usr/lib/gateway"))
+        import ways
+        now, apart, stay = ("now", False), ("apart", False), ("stay", False)
+        r = lambda *v: [{"mbps": x} for x in v]
+        for res, best, won in (({now: r(200, 200), apart: r(230, 220)}, apart, apart), ({now: r(200, 200), apart: r(230, 200)}, apart, now),
+                               ({now: r(200, 200), apart: r(300)}, apart, now), ({now: r(200, 200, 200, 200)}, now, now)):
+            self.assertEqual(ways.decide(res, now, best), won)
+        clock = [0.0, 0]
+
+        def traffic(mbps):
+            """mbps: of each next half second; then nothing"""
+            it = iter(mbps)
+
+            def nap(s):
+                clock[0] += s
+                clock[1] += int(next(it, 0) * s * 125000)
+            return nap
+
+        class Clock:
+            monotonic = staticmethod(lambda: clock[0])
+        old = ways.nap, ways.sent, ways.time, ways.counters, ways.handed
+        ways.sent, ways.time = lambda: clock[1], Clock
+        come = [1]      # how much of it came in from outside
+        ways.counters = lambda: {"sent": clock[1], "wan": 0, "in": clock[1] * come[0], "lost": 0, "soft": 0, "cpu": [], "time": clock[0]}
+        try:
+            ways.nap = traffic([0] * 4 + [200] * 20)
+            self.assertAlmostEqual(ways.measure(False)["mbps"], 200)
+            ways.nap = traffic([200] * 10)      # too short
+            self.assertIn("too short", ways.measure(False))
+            ways.nap = traffic([200] * 8)       # so short that most of it saw nothing
+            self.assertIn("too short", ways.measure(False))
+            come[0], ways.nap = 0.1, traffic([200] * 20)       # the test to the router itself
+            self.assertIn("internet", ways.measure(False))
+            come[0] = 1
+            for part, took in (0.9, True), (0.1, False):
+                got, at = [0], clock[1]
+                ways.handed = lambda: int((clock[1] - at) * part)
+                ways.nap = traffic([200] * 20)
+                self.assertEqual(isinstance(ways.measure(True), dict), took)
+            ways.nap = traffic([])
+            self.assertRaises(ways.Stop, ways.measure, False)
+        finally:
+            ways.nap, ways.sent, ways.time, ways.counters, ways.handed = old
+        # an error in the middle: all is as before, also two steps
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/etc/gateway")
+            os.makedirs(d + "/tmp")
+            open(d + "/etc/gateway/cores", "w").write("soft\n")
+            open(d + "/cores.sh", "w").write('echo run >> "%s/ran"\n' % d)
+            env = dict(os.environ, WAYS_ROOT=d, WAYS_CORES=d + "/cores.sh", PYTHONDONTWRITEBYTECODE="1")
+            code = ("import sys, ways\nways.links = lambda: [1]\nways.sent = lambda: 0\n"
+                    "ways.read = lambda n, r=ways.read: 'cpu0\\ncpu1\\ncpu2\\ncpu3\\n' if n == '/proc/stat' else r(n)\n"
+                    "def bad(i, c):\n    ways.write(ways.STEPS, ''); ways.write(ways.KEPT, 'x'); ways.write(ways.TRY, 'apart'); raise OSError('broken')\n"
+                    "ways.one = bad\nways.main([])\n")
+            r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30,
+                               cwd=os.path.join(HERE, "../mr8300/files/usr/lib/gateway"))
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("All is as it was before.", r.stdout)
+            self.assertEqual(open(d + "/etc/gateway/cores").read(), "soft\n")
+            self.assertEqual([os.path.exists(d + f) for f in ("/etc/gateway/twostep", "/tmp/cores.try", "/tmp/ways.state", "/ran")], [False, False, False, True])
+
     def test_page_and_agent_talk(self):
         did = []
 

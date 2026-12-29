@@ -180,7 +180,7 @@ From 1.1.15 on each packet itself costs less too:
 - **The tags of the VLANs** are put right by the Wi-Fi driver, and no longer by rules that every packet had to pass.
 - **[Fewer confirmations](fewer-acks/README.md).** During a fast download your computer sends thousands of small confirmations a second. Those that a later one makes needless are left out.
 
-**Fast to the router, but not to the internet?** With a Linksys MR8300 as the router, turn on [two steps](../mr8300/README.md#two-steps) there. This access point needs no update for it.
+**Fast to the router, but not to the internet?** With a Linksys MR8300 as the router, first [let the router find the fastest way](../mr8300/README.md#let-the-router-find-the-fastest-way) (from 1.0.25). If that does not help, see [two steps](../mr8300/README.md#two-steps); on the one pair where it was measured, it did not make the internet faster. This access point needs no update for either.
 
 **Lost packets.** A packet that gets lost in the air for good hardly slows a test to your router, but a download from the internet goes slower for a while after it. The speed test says how many got lost and where, and the choice of the best channel counts them. Two causes are gone since 1.1.17 (MR8300: 1.0.23):
 

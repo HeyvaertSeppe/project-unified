@@ -320,18 +320,31 @@ An access point does 400 Mbps to the router, but only 200 to the internet?
 1. **Test the router itself:** its page, *Speed test*. Is that slow too? Then it is the line, the modem or step 2, and not the Wi-Fi.
 2. **Turn *Smart Queues* off** in UniFi: *Settings, Internet*, your connection. For it the processor has to handle every packet by itself, without the fast path. On a fast line that can cost a lot of speed. Test with it on and off, and keep what you like best.
 3. **Update the router to 1.0.24 and the access point to 1.1.17**, and wait five minutes. Before 1.0.24 the small programs that empty the ethernet could end up on the processor core that was busy with the radio. 1.0.22 and 1.1.16 were slower by themselves ([why](../eap245/README.md#the-most-speed-for-the-mesh)). Before 1.0.20, one of the four cores did everything between the internet and the Wi-Fi. Before 1.0.19, what came in over Wi-Fi or the mesh did not take the fast path.
-4. **Is the router itself fast, and the mesh to the router too, but not the internet over the mesh?** Then turn on [two steps](#two-steps).
+4. **Is the router itself fast, and the mesh to the router too, but not the internet over the mesh?** Then first [let the router find the fastest way](#let-the-router-find-the-fastest-way) (from 1.0.25). If that does not help, see [two steps](#two-steps).
 5. **Give the mesh a radio of its own**, and let it find the best channel: [the most speed for the mesh](../eap245/README.md#the-most-speed-for-the-mesh).
 6. **Look at *Busiest core*** below the result on the access point (from 1.1.13). It says how busy the access point and the router were. The one that is at 93% or more is the limit. Is that the access point? Update it. Below that it says how many packets got lost on the way, and where (with the router on 1.0.22 and the access point on 1.1.16).
 7. Test with a computer as well, on a cable. The small processor of an access point has to receive the whole test itself, besides the mesh.
 8. Is no core busy, and is it still slow? [This measurement](measure/README.md) shows where packets get lost or wait.
 
+#### Let the router find the fastest way
+
+From 1.0.25 on, the router can find out itself which way of sharing the network work over its four processor cores is the fastest, and keep it. You run it by SSH:
+
+1. Log in on the MR8300 with SSH and type: `python3 /usr/lib/gateway/ways.py`
+2. Each time it says so (8 times), start the internet speed test on the page of the access point behind the mesh.
+3. At the end it shows a table, and keeps the fastest way if it is at least 10 % faster than before. Otherwise everything stays as it was.
+
+It takes about 5 minutes. Nothing restarts, and the internet stays on.
+
+Back to how it was: `python3 /usr/lib/gateway/ways.py back`
+
+If the window is closed or you press Ctrl-C halfway, everything is put back as it was.
+
 #### Two steps
 
 *Overview*, **Range**, *Internet over the mesh*: **Turn on two steps** (from 1.0.24). It is off until you turn it on, and off again with the same button. Nothing restarts.
 
-**What is most likely wrong without it?** Wi-Fi sends data in big groups, because that is how it gets fast. So the confirmations of a download come back in bursts, and the server then sends in bursts too. The modem or the provider can only keep a little waiting, and throws away what does not fit. After each loss the server slows down for a while, and the farther away it is, the longer that takes.
-So both halves are fast by themselves, but not the two together, and no setting of the Wi-Fi helps against that. A simulation with the same speeds, delays and groups gave 417 Mbps in the router itself, 220 over the mesh, and 412 over the mesh in two steps.
+**What happened when we measured it?** On the one pair of devices where it was measured, it did not make the internet faster: 225 Mbps with two steps, and 179 to 258 Mbps without it. In a simulation it did help. We do not know yet why the internet over the mesh is slower than each half alone.
 
 **What does it do?** For devices behind an access point on the mesh, the router takes a download in itself, at its own pace, and sends it on over the mesh. What is in it stays unreadable for the router, as before: `https` is only passed on.
 
