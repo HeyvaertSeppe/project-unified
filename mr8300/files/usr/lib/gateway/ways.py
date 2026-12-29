@@ -12,7 +12,8 @@ ROOT = os.environ.get('WAYS_ROOT', '')
 CORES = os.environ.get('WAYS_CORES', '/usr/lib/gateway/cores.sh')
 DEAD = float(os.environ.get('WAYS_DEAD', 360))     # seconds without a sign of life: the helper puts all back
 KEPT, STEPS = ROOT + '/etc/gateway/cores', ROOT + '/etc/gateway/twostep'
-TRY, STATE, ALIVE, LOCK, COUNT = (ROOT + '/tmp/' + n for n in ('cores.try', 'ways.state', 'ways.alive', 'ways.lock', 'twostep.json'))
+TRY, ALIVE, LOCK, COUNT = (ROOT + '/tmp/' + n for n in ('cores.try', 'ways.alive', 'ways.lock', 'twostep.json'))
+STATE = ROOT + '/etc/gateway/ways.state'     # not in the memory: after a power cut the router puts all back at its start ("recover")
 WAYS = ('now', 'apart', 'flows', 'one', 'stay', 'soft')     # of cores.sh
 BUSY, QUIET, WAIT, BETTER = 80, 20, 300, 1.10
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
@@ -265,7 +266,7 @@ def stopped(signum, frame):
 def main(args):
     if args[:1] == ['guard']:
         return guard(args[1])
-    if args not in ([], ['back']):
+    if args not in ([], ['back'], ['recover']):
         sys.exit('use: python3 ways.py [back]')
     if not os.path.exists(CORES):
         sys.exit('This router has no cores.sh: update it first. Nothing was changed.')
@@ -278,6 +279,8 @@ def main(args):
     if left:    # a run that was killed, and its helper did not get to it yet
         restore(json.loads(left))
         say('An earlier run did not end: all is put back first.')
+    if args == ['recover']:
+        return
     if args:
         write(KEPT, None)
         write(TRY, None)

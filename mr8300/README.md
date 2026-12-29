@@ -336,6 +336,8 @@ From 1.0.25 on, the router can find out itself which way of sharing the network 
 
 It takes about 4 minutes. Nothing restarts, and the internet stays on.
 
+Did the power go away during the tests? Then the router puts everything back when it starts.
+
 Back to how it was: `python3 /usr/lib/gateway/ways.py back`
 
 **Why does it matter?** Where the ethernet of this router hands packets over, Linux cannot see yet which connection they belong to. So sharing them over two cores by connection gives everything to one core. The way *flows* (from 1.0.27) uses the four queues of the ethernet chip instead, which does divide them by connection.

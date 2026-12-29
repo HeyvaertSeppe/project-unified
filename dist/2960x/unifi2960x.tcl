@@ -466,7 +466,7 @@ proc update_round {} {
     set NIGHT [clock seconds]
     if {[regexp {(03|04):[0-9][0-9]:[0-9][0-9]} [show? "show clock"]]} { set UPD(night) $NIGHT; catch {alone update_install} }
 }
-set VERSION 2.6.6
+set VERSION 2.6.7
 set FIRMWARE 99.$VERSION
 set DEFKEY ba86f2bbe107c7c57eb5f2690775c712
 set ROUND 288
@@ -800,6 +800,10 @@ proc find_uplink {} {
         set SW(ip) ""
         foreach a [list $ip $gw] { if {[string equal $SW(ip) ""] && [info exists on($a)] && [info exists own($on($a))]} { set SW(ip) $own($on($a)) } }
         if {[string equal $SW(ip) ""]} { regexp {\n\S+\s+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\s[^\n]*up\s+up} "\n[show? {show ip interface brief}]" x SW(ip) }
+        if {[string equal $p ""] && [ip? $gw] && ![info exists seen($gw)]} {
+            show? "ping $gw repeat 2 timeout 1"; read_macs
+            foreach l [split [show? "show ip arp"] "\n"] { if {[regexp {^Internet\s+(\S+)\s+\S+\s+([0-9a-f.]+)\s} $l x a m]} { set seen($a) [mac $m] } }
+        }
         if {[info exists seen($gw)]} {
             set hop $seen($gw)
             if {[string equal $p ""] && [string equal [port_of $hop] ""]} { show? "ping $gw repeat 2 timeout 1"; read_macs }
@@ -2510,6 +2514,7 @@ proc web {id what a b} {
             load_set; load_state; read_version; set p [now [short $a]]
             if {![port? $p] || ![info exists SW(idx,$p)]} { error "no such port" }
             read_poe; read_macs; set UPLINK {}; find_uplink
+            if {[string match Po* [lindex $UPLINK end]]} { read_slow; find_uplink }     ;# its cables count too
             set poe [info exists POE($p)]
             set up [expr {[lsearch -exact $UPLINK $p] >= 0}]
             if {[lsearch {off cycle poeoff} $b] >= 0 && $up} { error "$p is the way to your network, so it stays on" }

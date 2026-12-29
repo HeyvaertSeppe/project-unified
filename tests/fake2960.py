@@ -33,6 +33,7 @@ class Fake2960(fakeios.FakeIos):
         self.repo = ""     # the name of the repository, if only that one is there
         self.refuse = ""     # what IOS says when it cannot fetch
         self.router, self.asleep = None, []     # the gateway's address, and what the MAC table gets once it is pinged
+        self.unknown = []                       # the same for the ARP table
         self.applets, self.booting = {}, 0
         self.eem = model.startswith("WS-C2960X")     # without it there is no `event manager`, and kron starts the agent
         self.image = "C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E3" if self.eem else "C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE11"
@@ -173,6 +174,7 @@ class Fake2960(fakeios.FakeIos):
             return "Gateway of last resort is %s to network 0.0.0.0\n\nS*    0.0.0.0/0 [1/0] via %s\n" % (self.router, self.router)
         if cmd.startswith("ping ") and cmd.split()[1] == self.router:
             self.macs, self.asleep = self.macs + self.asleep, []
+            self.arps, self.unknown = self.arps + self.unknown, []
             return "!!\nSuccess rate is 100 percent (2/2)\n"
         if cmd.startswith("ping "):
             to = cmd.split()[1]

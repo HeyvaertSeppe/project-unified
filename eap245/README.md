@@ -255,6 +255,8 @@ The page then shows, under *Overview*, which way the data goes, to which access 
 - While the mesh works, the data side of port 1 **sleeps**: the light of the powerline adapter for that cable goes off. The power stays on.
 - The mesh gone: port 1 wakes up and takes over in about 10 seconds. A powerline adapter that went to sleep itself can add to that. The mesh back: the access point waits until that is stable for 10 seconds, longer if it keeps falling away, and goes back by itself. It keeps looking for the mesh all the time, also after days.
 - **Try port 1** on the page sends everything over port 1 for a minute and says whether the router answers there.
+- Connected, but the router does not answer over the mesh for two minutes: the access point makes a new connection by itself, and port 1 carries the data meanwhile.
+- The 5 GHz radio stays on while this is on, also when it is switched off in UniFi: nobody could reach the access point any more otherwise.
 - Does the switch still have another cable to the router? Then the mesh waits, for that would be a loop as well. The page says so.
 - **Other access points on that switch** work as with any cable: connect them to a trunk port of the switch (native VLAN 1), and they broadcast the Wi-Fi networks that UniFi gives them, on every VLAN. Switch *Meshing* off for them in UniFi, for they have a cable.
 - **VLANs over the mesh** need version **1.1.7** here and **1.0.17** on an MR8300. The Wi-Fi chips of both lose the usual tag of a VLAN (802.1Q) without a word: only the default network came through. Now the tags are 802.1ad on the air, and as they were on the cable. With an access point of Ubiquiti as mesh parent the VLANs may still stay away; the default network always works.

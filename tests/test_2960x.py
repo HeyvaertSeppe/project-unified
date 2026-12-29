@@ -804,6 +804,24 @@ class Agent2960(unittest.TestCase):
         self.run_agent(words=("uplink", "Gi1/0/48"))
         self.assertRegex(self.run_agent(words=("status",)), r"uplink +Gi1/0/48\n")
 
+    def test_the_uplink_when_the_switch_did_not_talk_with_the_router(self):
+        """Just after a start the router is not in the ARP table: the controller's port must not be taken for the uplink."""
+        self.f.router = "192.168.2.1"
+        self.f.unknown = [("192.168.2.1", "0011.2233.4488", 2)]
+        self.f.macs = [("0a0b.0c0d.0e0f", 10, "Gi1/0/6")]
+        self.f.asleep = [("0011.2233.4488", 2, "Gi1/0/48")]
+        self.assertRegex(self.run_agent(words=("status",)), r"uplink +Gi1/0/48\n")
+
+    def test_page_keeps_all_cables_of_the_uplink(self):
+        self.f.ifs["GigabitEthernet1/0/47"].append("channel-group 1 mode active")
+        self.f.ifs["GigabitEthernet1/0/48"].append("channel-group 1 mode active")
+        self.f.channels = lambda: "1      Po1(SU)         LACP      Gi1/0/47(P)     Gi1/0/48(P)\n"
+        self.f.macs = [("0a0b.0c0d.0e0f", 1, "Po1")]
+        self.set("off")
+        for p in "Gi1-0-47", "Gi1-0-48":
+            self.assertIn("the way to your network", self.web("port", p, "off"))
+        self.assertEqual(self.web("port", "Gi1-0-7", "off"), "Done.")
+
     def test_own_address_pace_and_version(self):
         self.f.arps = [("10.20.2.3", "0011.2233.4488", 10)]
         self.run_agent()

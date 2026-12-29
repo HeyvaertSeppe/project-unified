@@ -842,7 +842,30 @@ class Mr8300(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stderr)
             self.assertIn("All is as it was before.", r.stdout)
             self.assertEqual(open(d + "/etc/gateway/cores").read(), "soft\n")
-            self.assertEqual([os.path.exists(d + f) for f in ("/etc/gateway/twostep", "/tmp/cores.try", "/tmp/ways.state", "/ran")], [False, False, False, True])
+            self.assertEqual([os.path.exists(d + f) for f in ("/etc/gateway/twostep", "/tmp/cores.try", "/etc/gateway/ways.state", "/ran")], [False, False, False, True])
+
+    def test_power_cut_during_ways(self):
+        """The memory is empty after it, and the helper gone: the start of the router puts all back."""
+        for steps in True, False:
+            with tempfile.TemporaryDirectory() as d:
+                os.makedirs(d + "/etc/gateway")
+                os.makedirs(d + "/tmp")
+                open(d + "/cores.sh", "w").write("exit 0\n")
+                if steps:
+                    open(d + "/etc/gateway/twostep", "w").close()
+                env, where = dict(os.environ, WAYS_ROOT=d, WAYS_CORES=d + "/cores.sh", PYTHONDONTWRITEBYTECODE="1"), os.path.join(HERE, "../mr8300/files/usr/lib/gateway")
+                code = ("import os, sys, ways\nways.links = lambda: [1]\nways.subprocess.Popen = lambda *a, **k: None\n"
+                        "ways.read = lambda n, r=ways.read: 'cpu0\\ncpu1\\ncpu2\\ncpu3\\n' if n == '/proc/stat' else r(n)\n"
+                        "def cut(i, c, of):\n    ways.write(ways.STEPS, None if %r else ''); os._exit(9)\n"
+                        "ways.one = cut\nways.main([])\n") % steps
+                self.assertEqual(subprocess.run([sys.executable, "-c", code], env=env, cwd=where, capture_output=True, timeout=30).returncode, 9)
+                shutil.rmtree(d + "/tmp")
+                os.mkdir(d + "/tmp")
+                self.assertEqual(os.path.exists(d + "/etc/gateway/twostep"), not steps)
+                for _ in 1, 2:      # the second time there is nothing to do
+                    r = subprocess.run([sys.executable, "ways.py", "recover"], env=env, cwd=where, capture_output=True, text=True, timeout=30)
+                    self.assertEqual((r.returncode, r.stderr), (0, ""))
+                    self.assertEqual((os.path.exists(d + "/etc/gateway/twostep"), os.path.exists(d + "/etc/gateway/ways.state")), (steps, False))
 
     def test_page_and_agent_talk(self):
         did = []

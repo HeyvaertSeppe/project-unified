@@ -267,6 +267,7 @@ class Updater(object):
                 os.remove(path)
         self.allowed()          # turned off meanwhile?
         self.tell("Installing")
+        subprocess.call(["sync"])       # the new files are on the flash before their folder gets the name
         set_trial({"from": self.version, "to": new["version"], "starts": 0}, self.home)
         swap(self.home, "agent.new", "agent.old")
         self.a.log("version %s is in place; the agent starts again", new["version"])

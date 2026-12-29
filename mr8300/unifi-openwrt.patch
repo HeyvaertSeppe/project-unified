@@ -40,7 +40,7 @@ index b979504..3894e91 100644
  		strongPicks[key] = n
  		if b, err := json.Marshal(strongPicks); err == nil && strongPath != "" {
 diff --git a/cmd/uow/main.go b/cmd/uow/main.go
-index e8ae9dc..8d004b7 100644
+index e46c456..f5adefe 100644
 --- a/cmd/uow/main.go
 +++ b/cmd/uow/main.go
 @@ -48,11 +48,13 @@ import (
@@ -125,7 +125,7 @@ index e8ae9dc..8d004b7 100644
  			if up := s.UplinkPortName(); up != "" {
  				detectedUplink = up
  				switchPorts = s.DownlinkPorts()
-@@ -347,8 +371,14 @@ func main() {
+@@ -348,8 +372,14 @@ func main() {
  			shapeReconcile(ap, s)
  			minRSSIKick(ap, s)
  			roamAssist(ap, s)
@@ -141,7 +141,7 @@ index e8ae9dc..8d004b7 100644
  			scans.fields(f, s, info)
  			prev = s
  			return f
-@@ -360,7 +390,7 @@ func main() {
+@@ -361,7 +391,7 @@ func main() {
  	var found10001 *answers
  	var adoptedNow atomic.Bool
  	adoptedNow.Store(x.S.Adopted)
@@ -150,7 +150,7 @@ index e8ae9dc..8d004b7 100644
  		version, name := x.S.Version, *hostname
  		found10001 = &answers{lan: lanAddr("br-lan", snap.IP, snap.Netmask), who: func() discovery.Identity {
  			return discovery.Identity{MAC: mac, Hostname: name, Model: model.Code, SysID: models.SysID(model.Code), Version: version, Uptime: uptime(), Adopted: adoptedNow.Load()}
-@@ -899,7 +929,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
+@@ -900,7 +930,8 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
  }
  
  // wifiAgain is when settings are tried again that were rolled back without
@@ -160,7 +160,7 @@ index e8ae9dc..8d004b7 100644
  var (
  	wifiAgain time.Time
  	settled   bool // the rollbacks of a former run are cancelled
-@@ -981,6 +1012,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -982,6 +1013,9 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	}
  	id, how, err := ap.Apply(r.Ops, ll, 5*time.Minute)
  	if err != nil {
@@ -170,7 +170,7 @@ index e8ae9dc..8d004b7 100644
  		log.Printf("APPLY FAILED (rollback armed if it got that far): %v", err)
  		if id != "" {
  			ap.RollbackNow(id)
-@@ -1001,7 +1035,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -1002,7 +1036,16 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  	// 5-minute rollback.
  	ok, why := waitWifiHealth(ap.WifiHealth, time.Sleep)
  	cut := false
@@ -188,7 +188,7 @@ index e8ae9dc..8d004b7 100644
  		// The radios say nothing about the wired side: a change to the
  		// address (static to DHCP on a network without a DHCP server) can
  		// leave the AP with healthy radios and no way to the controller.
-@@ -1064,7 +1107,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
+@@ -1065,7 +1108,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
  		return
  	}
  	log.Printf("apply %s: confirmed (%s)", id, why)
@@ -196,7 +196,7 @@ index e8ae9dc..8d004b7 100644
  	// A live apply changed only the sections it touched: sync the rest too
  	// while an earlier sync is still owed.
  	if how != "live" || !aclsSynced {
-@@ -1130,6 +1172,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
+@@ -1131,6 +1173,7 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
  	f.Force11k = force11k
  	f.SwitchUplink = detectedUplink
  	f.SwitchPorts = switchPorts
@@ -204,7 +204,7 @@ index e8ae9dc..8d004b7 100644
  	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
  }
  
-@@ -1248,6 +1291,47 @@ var detectedUplink string
+@@ -1249,6 +1292,47 @@ var detectedUplink string
  // switchPorts: UniFi port_idx -> OpenWrt netdev name for downlink Ethernet ports.
  var switchPorts map[int]string
  
@@ -252,7 +252,7 @@ index e8ae9dc..8d004b7 100644
  // locateBeepOn: -locate-beep.
  var locateBeepOn bool
  
-@@ -1527,26 +1611,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
+@@ -1557,26 +1641,35 @@ func syncMesh(ap *openwrt.Client, cfgPath string, apply bool) {
  			serve = true
  		}
  	}
@@ -297,7 +297,7 @@ index e8ae9dc..8d004b7 100644
  		parent := "any parent"
  		if len(accept) > 0 {
  			parent = "parent " + strings.TrimSpace(cfg["mesh.serial1"]+" "+cfg["mesh.serial2"])
-@@ -1741,6 +1834,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
+@@ -1771,6 +1864,10 @@ func ledWanted(x *device.Session) openwrt.LEDState {
  		return s
  	}
  	switch {
@@ -2170,7 +2170,7 @@ index 0000000..ab1a628
 +}
 diff --git a/internal/adblock/server.go b/internal/adblock/server.go
 new file mode 100644
-index 0000000..c85d1cf
+index 0000000..5d9e39a
 --- /dev/null
 +++ b/internal/adblock/server.go
 @@ -0,0 +1,623 @@
@@ -2778,8 +2778,8 @@ index 0000000..c85d1cf
 +		return err
 +	}
 +	s.Run(drop) // it may have been here before, and have stopped badly
-+	go http.Serve(l, s)
 +	s.restore()
++	go http.Serve(l, s) // not before: a page that is open asks at once
 +	go s.lists(ctx)
 +	for ctx.Err() == nil {
 +		s.networks()
@@ -3156,7 +3156,7 @@ index a570e21..a0988a9 100644
  		return map[bool]int{true: 255}[l.Color == "white"], l.Color == "white"
  	case !white && s.B > 0 && hasColor["blue"]:
 diff --git a/internal/openwrt/mesh.go b/internal/openwrt/mesh.go
-index 7c9b87d..23af538 100644
+index 3de8ac3..f935416 100644
 --- a/internal/openwrt/mesh.go
 +++ b/internal/openwrt/mesh.go
 @@ -45,7 +45,24 @@ socket() {
@@ -3306,7 +3306,7 @@ index 7c9b87d..23af538 100644
  # A round of the loops below starts some thirty programs. On an AP with one core every one of them costs data, so
  # while all is well only this looks, once a second and without starting any: is the link of the uplink there, and did
  # somebody change something? Then, and after so many seconds at the latest, it is time for a whole round again.
-@@ -540,30 +578,27 @@ while :; do
+@@ -557,30 +595,27 @@ while :; do
  		lost=0 down=0 wait=60
  		meshing && drop "meshing off"
  		unserve "meshing off"
@@ -3342,7 +3342,7 @@ index 7c9b87d..23af538 100644
  		# The uplink is configured but does not associate. Seen on mwl8k after a
  		# boot with the uplink already in the config: the radio's first setup has
  		# the AP waiting for the uplink, the uplink's scans return nothing, and
-@@ -615,11 +650,12 @@ func MeshAccept(serials ...string) []string {
+@@ -632,11 +667,12 @@ func MeshAccept(serials ...string) []string {
  // SyncMesh installs (or removes) the mesh-uplink config and watcher. The PSK
  // is a secret: it travels on stdin and is stored root-only. accept: the
  // Mesh Parent BSSID masks (MeshAccept); empty = any parent. serve: also let
@@ -3359,7 +3359,7 @@ index 7c9b87d..23af538 100644
  		return err
  	}
  	for _, v := range []string{ssid, psk} {
-@@ -630,10 +666,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
+@@ -647,10 +683,10 @@ func (cl *Client) SyncMesh(enabled, serve bool, ssid, psk, radio, element string
  	if strings.Trim(element, "0123456789abcdef") != "" {
  		return fmt.Errorf("bad element %q", element)
  	}
@@ -3527,7 +3527,7 @@ index 0000000..2aa2617
 +	}
 +}
 diff --git a/internal/translate/translate.go b/internal/translate/translate.go
-index 95c79bd..1f47aea 100644
+index d81ea60..ad2b694 100644
 --- a/internal/translate/translate.go
 +++ b/internal/translate/translate.go
 @@ -126,6 +126,13 @@ type Features struct {
@@ -3554,7 +3554,7 @@ index 95c79bd..1f47aea 100644
  // Plan computes the UCI changes that make the AP match system_cfg. Settings
  // the AP cannot honour are clamped (left off) and noted.
  // quiet is cfg with every WLAN off. (Not left out: then their VLANs would go
-@@ -269,6 +279,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -273,6 +283,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  		if ch := cfg[p+"channel"]; ch != "" {
  			want["channel"] = ch // "auto" or a number
@@ -3567,7 +3567,7 @@ index 95c79bd..1f47aea 100644
  		}
  		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
  			want["htmode"] = ht
-@@ -607,7 +623,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -611,7 +627,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  			continue
  		}
  		s := strings.TrimPrefix(key, "wireless.")
@@ -3576,7 +3576,7 @@ index 95c79bd..1f47aea 100644
  			continue
  		}
  		if !wanted[iface{cur[key+".ssid"], cur[key+".device"]}] && cur[key+".disabled"] != "1" {
-@@ -616,9 +632,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
+@@ -620,9 +636,18 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
  		}
  	}
  
@@ -4716,7 +4716,7 @@ index 0000000..9bd638b
 +}
 diff --git a/internal/webui/gateway.html b/internal/webui/gateway.html
 new file mode 100644
-index 0000000..45187cc
+index 0000000..9ff6d49
 --- /dev/null
 +++ b/internal/webui/gateway.html
 @@ -0,0 +1,519 @@
@@ -5136,7 +5136,7 @@ index 0000000..45187cc
 +}
 +
 +// ad blocking
-+let ab=null, abAt=0, abText=false, abEdit='', abSig=''
++let ab=null, abAt=0, abText=false, abEdit='', abSig='', abErr=0
 +const known=[['HaGeZi Pro: stricter, more is blocked','https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt'],['OISD: rarely blocks too much','https://big.oisd.nl/'],['StevenBlack: ads and malware','https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts'],
 + ['HaGeZi: no DNS around it','https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/doh-vpn-proxy-bypass.txt'],['HaGeZi: malware and fraud','https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.medium.txt'],
 + ['AdGuard DNS filter','https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt'],['Prime Video filtering','https://raw.githubusercontent.com/ajstrick81/Prime-Video-Filtering/main/Prime%20Video%20v3.6']]
@@ -5148,12 +5148,12 @@ index 0000000..45187cc
 +const boxes=(nets,has)=>{const d=el('div',null,'boxes');nets.forEach(n=>{const l=el('label',null,'check'),i=el('input');i.type='checkbox';i.value=n.id;i.checked=has.includes(n.id);l.append(i,el('span',n.name));d.append(l)});return d}
 +async function abDo(o){
 + try{ab=await api('adblock',o);$('#aerr').hidden=true;abAt=Date.now();drawAdblock();return true}
-+ catch(e){$('#aerr').textContent=e.message;$('#aerr').hidden=false;abSig='';drawAdblock();$('#aerr').scrollIntoView({block:'center'});return false}
++ catch(e){$('#aerr').textContent=e.message;$('#aerr').hidden=false;abErr=Date.now();if(o.do!='edit')abSig='';drawAdblock();$('#aerr').scrollIntoView({block:'center'});return false}
 +}
 +async function abLoad(){
 + if(page!='adblock'||abLoad.busy)return
 + abLoad.busy=true
-+ try{ab=await api('adblock');abAt=Date.now();$('#aerr').hidden=!ab.fault;$('#aerr').textContent=ab.fault?'The firewall did not take the rules for ad blocking, so nothing is blocked: '+ab.fault:'';drawAdblock()}
++ try{ab=await api('adblock');abAt=Date.now();if(ab.fault||Date.now()-abErr>15000){$('#aerr').hidden=!ab.fault;$('#aerr').textContent=ab.fault?'The firewall did not take the rules for ad blocking, so nothing is blocked: '+ab.fault:''}drawAdblock()}
 + catch(e){$('#aerr').hidden=false;$('#aerr').textContent=e.message}
 + abLoad.busy=false
 +}
@@ -5479,7 +5479,7 @@ index 20abad8..84e1140 100644
    if(!ok)gone=true
    else if(gone){clearInterval(tick);location.reload()}
 diff --git a/internal/webui/update.go b/internal/webui/update.go
-index 12ca794..7138a9c 100644
+index 7bcb91a..411ed39 100644
 --- a/internal/webui/update.go
 +++ b/internal/webui/update.go
 @@ -30,6 +30,9 @@ const (
@@ -5519,7 +5519,7 @@ index 12ca794..7138a9c 100644
  	file := s.path("/tmp/firmware.bin")
  	os.Remove(file) // of an earlier try or upload: it takes memory
  	os.Remove(s.path("/tmp/firmware-tplink.bin"))
-@@ -158,6 +165,7 @@ func (s *Server) Update(ctx context.Context) (err error) {
+@@ -162,6 +169,7 @@ func (s *Server) Update(ctx context.Context) (err error) {
  		}
  	}
  	log.Printf("UPDATE: fetching version %s", r.Version)
@@ -5527,7 +5527,7 @@ index 12ca794..7138a9c 100644
  	if err := s.source().Fetch(ctx, r, file, s.progress(r.Size, false)); err != nil {
  		return err
  	}
-@@ -174,6 +182,30 @@ func (s *Server) Update(ctx context.Context) (err error) {
+@@ -178,6 +186,30 @@ func (s *Server) Update(ctx context.Context) (err error) {
  	return s.flash(file)
  }
  
@@ -5558,7 +5558,7 @@ index 12ca794..7138a9c 100644
  // lighten makes room in the memory of a small access point (128 MB): the other
  // one of the two programs stops, which is of no use during an update anyway.
  // The function that it gives starts it again, for when nothing is installed.
-@@ -355,7 +387,7 @@ func (s *Server) KeepUpdated() {
+@@ -359,7 +391,7 @@ func (s *Server) KeepUpdated() {
  				next = time.Now().Add(6*time.Hour + time.Duration(rand.Int63n(int64(time.Hour))))
  			}
  		}
@@ -5568,7 +5568,7 @@ index 12ca794..7138a9c 100644
  			if err := s.Update(context.Background()); err != nil {
  				log.Printf("UPDATE: not installed: %v", err)
 diff --git a/internal/webui/webui.go b/internal/webui/webui.go
-index 4b99567..ce200ef 100644
+index 420d7e5..88a4c1b 100644
 --- a/internal/webui/webui.go
 +++ b/internal/webui/webui.go
 @@ -51,7 +51,7 @@ const (
@@ -5580,7 +5580,7 @@ index 4b99567..ce200ef 100644
  	reserveRAM = 16 << 20 // what sysupgrade needs besides the file
  	leastRAM   = 5 << 20  // the same, after everything that can be missed has stopped
  
-@@ -116,10 +116,20 @@ type upload struct {
+@@ -117,10 +117,20 @@ type upload struct {
  	path    string
  }
  
@@ -5602,7 +5602,7 @@ index 4b99567..ce200ef 100644
  		Run: func(name string, args ...string) ([]byte, error) {
  			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
  			defer cancel()
-@@ -143,6 +153,10 @@ func (s *Server) Handler() http.Handler {
+@@ -144,6 +154,10 @@ func (s *Server) Handler() http.Handler {
  	mux := http.NewServeMux()
  	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
  		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -5613,7 +5613,7 @@ index 4b99567..ce200ef 100644
  		w.Write(page)
  	})
  	mux.HandleFunc("GET /api/hello", s.hello)
-@@ -159,6 +173,10 @@ func (s *Server) Handler() http.Handler {
+@@ -160,6 +174,10 @@ func (s *Server) Handler() http.Handler {
  	mux.HandleFunc("GET /api/update", s.with(false, s.updateState))
  	mux.HandleFunc("POST /api/update", s.with(false, s.updateDo))
  	mux.HandleFunc("POST /api/original", s.with(false, s.original))
@@ -5624,7 +5624,7 @@ index 4b99567..ce200ef 100644
  	mux.HandleFunc("POST /api/driver", s.with(false, s.driverDo))
  	mux.HandleFunc("GET /api/range", s.with(false, s.rangeState))
  	mux.HandleFunc("POST /api/range", s.with(false, s.rangeDo))
-@@ -273,6 +291,9 @@ func (s *Server) product() string {
+@@ -274,6 +292,9 @@ func (s *Server) product() string {
  	b := s.read("/tmp/sysinfo/board_name")
  	_, b, _ = strings.Cut(b, ",")
  	b, _, _ = strings.Cut(b, "-v")
@@ -5634,7 +5634,7 @@ index 4b99567..ce200ef 100644
  	if b == "" {
  		return "Access point"
  	}
-@@ -482,7 +503,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+@@ -483,7 +504,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
  	}
  	out := map[string]any{"product": s.product(), "hostname": s.read("/proc/sys/kernel/hostname"), "build": s.build(),
  		"board": s.read("/tmp/sysinfo/board_name"), "stock": tplink.Originals[s.read("/tmp/sysinfo/board_name")]}
@@ -5647,7 +5647,7 @@ index 4b99567..ce200ef 100644
  		radios, ports := []radio{}, []port{}
  		for _, x := range n.Radios {
  			y := radio{Band: map[string]string{"ng": "2.4 GHz", "na": "5 GHz", "6e": "6 GHz"}[x.Band], Channel: x.Channel, Width: x.Width, Power: x.TxPower, WLANs: []wlan{}}
-@@ -743,7 +768,11 @@ func (s *Server) state() (st struct {
+@@ -744,7 +769,11 @@ func (s *Server) state() (st struct {
  }
  
  func (s *Server) log(w http.ResponseWriter, r *http.Request) {
@@ -5660,7 +5660,7 @@ index 4b99567..ce200ef 100644
  	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
  	w.Write(b)
  }
-@@ -929,6 +958,11 @@ func binIn(z *zip.Reader) []byte {
+@@ -930,6 +959,11 @@ func binIn(z *zip.Reader) []byte {
  }
  
  func (s *Server) inspect(b []byte, u *upload, file, conv string) (why string) {
@@ -5672,7 +5672,7 @@ index 4b99567..ce200ef 100644
  	st := tplink.Originals[s.read("/tmp/sysinfo/board_name")]
  	m, err := tplink.Parse(b)
  	switch {
-@@ -1028,7 +1062,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -1029,7 +1063,7 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  	}
  	args := []string{}
  	switch {
@@ -5681,7 +5681,7 @@ index 4b99567..ce200ef 100644
  		args = append(args, "-F", "-n")
  	case !in.Keep:
  		args = append(args, "-n")
-@@ -1044,7 +1078,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+@@ -1045,7 +1079,13 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
  // network and this program.
  func (s *Server) flash(args ...string) error {
  	log.Printf("FIRMWARE: installing (%s)", strings.Join(args, " "))
@@ -5697,7 +5697,7 @@ index 4b99567..ce200ef 100644
  	}
  	s.mu.Lock()
 diff --git a/internal/webui/webui_test.go b/internal/webui/webui_test.go
-index 0d6d7ae..7905c38 100644
+index f09ad5a..ca3a99f 100644
 --- a/internal/webui/webui_test.go
 +++ b/internal/webui/webui_test.go
 @@ -389,6 +389,40 @@ func (a *ap) ran(what string) bool {
