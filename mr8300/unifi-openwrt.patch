@@ -5479,7 +5479,7 @@ index 20abad8..84e1140 100644
    if(!ok)gone=true
    else if(gone){clearInterval(tick);location.reload()}
 diff --git a/internal/webui/update.go b/internal/webui/update.go
-index f2d8d3e..e7f8d82 100644
+index 12ca794..7138a9c 100644
 --- a/internal/webui/update.go
 +++ b/internal/webui/update.go
 @@ -30,6 +30,9 @@ const (

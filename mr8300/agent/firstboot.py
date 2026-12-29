@@ -33,8 +33,11 @@ def main():
     wan, lan = mac("wan"), mac("lan1")
     p["macs"] = old.get("macs") or {"wan": wan or "02:00:00:00:00:10", "lan": lan if lan and lan != wan else ":".join(
         next_mac(wan or "02:00:00:00:00:10", 1)[i:i + 2] for i in range(0, 12, 2))}
-    with open(pj, "w") as f:
+    with open(pj + ".new", "w") as f:       # a power cut must not leave half of it
         json.dump(p, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(pj + ".new", pj)
     a = agent.Agent()
     try:
         files, _, _ = apply.build(a.config(), a.ports)
@@ -44,6 +47,7 @@ def main():
     system = apply.System()
     try:
         system.check(files)
+        system.check_dns(files)
     except Exception as exc:        # kernel modules may not be loaded this early; firewall.sh tries again
         print("gateway: rules not checked yet: %s" % exc)
     for path in set(system.snapshot()) - set(files):

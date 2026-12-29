@@ -18,4 +18,4 @@ files are removed again. It only works with the version of OpenWrt it was made f
 |---|---|
 | `measure.sh` | the measurement |
 | `uowprof.c`, `Makefile`, `uowprof.ko` | the kernel module: source (GPL-2.0) and result, made with the SDK of OpenWrt 25.12.7 for ath79/generic |
-| `map.gz` | names of the functions in OpenWrt 25.12.7's kernel and modules, from its `kernel-debug.tar.zst`; `ath10k_core+` is the driver in [wifi-driver](../../wifi-driver), `fewer_acks` [ours](../fewer-acks). They fit versions 1.1.15 and 1.1.17 of the software |
+| `map.gz` | names of the functions in OpenWrt 25.12.7's kernel and modules, from its `kernel-debug.tar.zst`; `ath10k_core+` is the driver in [wifi-driver](../../wifi-driver), `fewer_acks` [ours](../fewer-acks). They fit version 1.1.20 of the software and later |

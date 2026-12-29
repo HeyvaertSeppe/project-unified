@@ -138,7 +138,7 @@ def look(dev):
 FUNC_KERNEL, FUNC_MACHINE = '6.12.122', 'armv7l'
 FUNC_FOLDER = 'https://raw.githubusercontent.com/HeyvaertSeppe/project-unified/main/mr8300/measure'
 FUNC_SUMS = {'uowprof.ko': '9260e5a58dbf8f142f1a254402daf58e67242368da84675df1f1e557b651cede',
-             'map.gz': 'e506d9d39a6cbdd5e09d1e0640202d21c2051dfd152ab5de53a3a612dfe5d9c4'}
+             'map.gz': '3a2e7f8c83d764cd8c22ebf5a89c085351214c505c61d1125c8cb043201f77fd'}
 PROC, SYS = os.environ.get('UOW_PROC', '/proc'), os.environ.get('UOW_SYS', '/sys')
 VAR, TMP = os.environ.get('UOW_VAR', '/var/run'), os.environ.get('UOW_TMP', '/tmp')
 HOT = re.compile(r'dma_cache|blast_|mem(cpy|set|move)|csum|_raw_spin|local_bh|_raw_write|_raw_read|kfree|kmem_cache')

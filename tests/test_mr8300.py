@@ -21,6 +21,7 @@ sys.dont_write_bytecode = True
 import agent
 import apply
 import discovery
+import nft
 import road
 import setup
 import stats
@@ -617,6 +618,69 @@ class Mr8300(unittest.TestCase):
                 self.assertEqual(os.readlink(d + link), "/usr/lib/gateway/cores.sh")
         self.assertIn("cores.sh setup", open(os.path.join(HERE, "../mr8300/files/etc/init.d/gateway")).read())
 
+    @unittest.skipUnless(os.path.exists("/usr/sbin/dnsmasq"), "no dnsmasq")
+    def test_dnsmasq_refuses_one_line(self):
+        """One wrong record may not take DHCP and DNS away from everybody."""
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(d + "/tmp")
+            box, p = apply.System(d), apply.ETC + "dnsmasq.conf"
+            good = "interface=lo\ndhcp-range=10.0.1.5,10.0.1.9,1h\ndhcp-host=02:00:00:00:00:01,10.0.1.6\n"
+            files = {p: good}
+            self.assertEqual((box.check_dns(files), files[p]), ([], good))
+            files = {p: good + "dhcp-host=02:00:00:00:00:02,10.0.1.6\ndhcp-option=42,time.example.org\nhost-record=a.lan,10.0.1.7\n"}
+            notes = box.check_dns(files)
+            self.assertEqual(files[p], good + "host-record=a.lan,10.0.1.7\n")
+            self.assertEqual(len(notes), 2)
+            self.assertIn("02:00:00:00:00:02", notes[0])
+            for bad in "dhcp-range=nonsense\n", "cname=a.lan,b.lan\ncname=b.lan,a.lan\n":
+                self.assertRaises(ValueError, box.check_dns, {p: good + bad})
+            self.assertEqual((box.check_dns({}), os.listdir(d + "/tmp")), ([], []))
+
+    def test_ports_of_a_forward(self):
+        def rule(port, to, ip="10.0.1.60", kind="v4only"):
+            f = nft.Firewall({"firewall/nat": [{"id": 1, "chain": "PREROUTING", "target": "DNAT", "protocol": "tcp", "ipVersion": kind, "destination": {"port": port},
+                                                "translation": {"address": ip, "port": to}}]}, lambda x: x, [])
+            return " ".join(f.nat_rules("PREROUTING")).split(" comment")[0].split(" dnat ")[-1], len(f.notes)
+        self.assertEqual(rule("8080", "80"), ("ip to 10.0.1.60:80", 0))
+        for same in "80,443", "80", "8000-8010", "8000:8010":
+            self.assertEqual(rule(same, same), ("ip to 10.0.1.60", 0))
+        self.assertEqual(rule("80,443", "81,444"), ("", 1))
+        self.assertEqual(rule("8080", "80", kind="both"), ("ip to 10.0.1.60:80", 0))
+        self.assertEqual(rule("8080", "80", "fd00::6", "both"), ("ip6 to [fd00::6]:80", 0))
+
+    def test_who_left_stays_away(self):
+        s, now, state = stats.Stats(), [1000.0], ["REACHABLE"]
+        old = stats.jout, stats.time.time
+        stats.jout = lambda *a: [{"dst": "10.0.1.7", "dev": "br-lan", "lladdr": "02:00:00:00:00:07", "state": state}] if a[0] == "ip" else {}
+        stats.time.time = lambda: now[0]
+        try:
+            there = lambda: s.hosts([("br-lan", None, 1)], [])
+            self.assertEqual(len(there()), 1)
+            state[0] = "STALE"
+            for at, n in (1500, 1), (1700, 0), (1710, 0), (9000, 0):
+                now[0] = at
+                self.assertEqual(len(there()), n, at)
+            state[0] = "REACHABLE"
+            self.assertEqual([x["uptime"] for x in there()], [0])
+            stats.jout = lambda *a: [{"dst": "10.0.1.8", "dev": "br-lan", "lladdr": "02:00:00:00:00:08", "state": state}] if a[0] == "ip" else {}
+            there()
+            self.assertEqual(list(s.seen), ["02:00:00:00:00:08"])
+        finally:
+            stats.jout, stats.time.time = old
+
+    def test_vpn_password_is_text(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(HERE, "../mr8300/files/usr/lib/gateway/vpn-login.sh")) as f:
+                text = f.read()
+            self.assertIn("/etc/gateway/vpn-users", text)
+            for name, t in ("login", text.replace("/etc/gateway/vpn-users", d + "/users")), ("users", "7\t0000\nann\tpa ss\n"):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(t)
+            for user, word, ok in ("7", "0000", True), ("7", "0", False), ("7", "0e5", False), ("07", "0000", False), ("ann", "pa ss", True), ("ann", "pa", False):
+                with open(d + "/given", "w") as f:
+                    f.write(user + "\n" + word + "\n")
+                self.assertEqual(subprocess.run(["sh", d + "/login", d + "/given"]).returncode == 0, ok, (user, word))
+
     def test_the_ways_of_cores_sh(self):
         """What ways.py tries: every way, for both radios, and from any way to any other."""
         names = ["ethernet:txq0", "ethernet:rxq0", "ethernet:txq4", "ethernet:rxq2", "ethernet:txq8", "ethernet:rxq4", "ethernet:txq12", "ethernet:rxq6"]
@@ -682,6 +746,12 @@ class Mr8300(unittest.TestCase):
                     for y in want:
                         self.assertEqual(run(x), want[x], x)
                         self.assertEqual(run(y), want[y], x + " -> " + y)
+                # the mesh went to the other radio, and its old interface goes only now
+                run("apart")
+                put("/sys/class/net/eth0/queues/rx-0/rps_cpus", "f")
+                for action, dev, does in ("remove", "wlan0", False), ("remove", "phy1-ap4.sta1.20", False), ("add", "eth9", False), ("remove", "phy1-ap4.sta2", True):
+                    subprocess.run(["sh", script, "net"], env=dict(env, HOTPLUG_TYPE="net", ACTION=action, INTERFACE=dev), check=True)
+                    self.assertEqual(read("/sys/class/net/eth0/queues/rx-0/rps_cpus"), two if does else "f", (action, dev))
                 # what is kept counts without a trial, and a trial goes before it
                 self.assertEqual(run("soft", "/etc/gateway/cores"), want["soft"])
                 put("/tmp/cores.try", "stay")

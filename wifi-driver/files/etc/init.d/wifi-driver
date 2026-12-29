@@ -1,6 +1,7 @@
 #!/bin/sh /etc/rc.common
 # Before the Wi-Fi goes on (wpad 19, network 20), after OpenWrt has loaded its own drivers (boot 10).
 START=12
+STOP=98
 boot() { /bin/sh /usr/lib/wifi-driver/driver.sh boot; }
 start() { :; }
-stop() { :; }
+stop() { /bin/sh /usr/lib/wifi-driver/driver.sh stop; }

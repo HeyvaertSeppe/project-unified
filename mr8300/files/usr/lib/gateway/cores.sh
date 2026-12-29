@@ -26,7 +26,12 @@ if [ "$1" = setup ]; then
 	done
 fi
 if [ "$HOTPLUG_TYPE" = net ]; then
-	[ "$ACTION" = add ] && [ -e "$R/sys/class/net/$INTERFACE/phy80211" ] || exit 0
+	case $ACTION:$INTERFACE in
+		add:*) [ -e "$R/sys/class/net/$INTERFACE/phy80211" ] || exit 0 ;;
+		remove:*.sta*.*) exit 0 ;;
+		remove:*.sta*) ;;	# the mesh went to another radio, and this one was still there when the new one came
+		*) exit 0 ;;
+	esac
 fi
 [ -e "$R/sys/bus/cpu/devices/cpu3" ] || exit 0
 

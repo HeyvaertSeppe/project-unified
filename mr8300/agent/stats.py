@@ -192,16 +192,20 @@ class Stats:
         """The clients in the neighbour table, with their network, name and traffic."""
         names, vlans = {l["mac"]: l.get("hostname") for l in leases}, {n: v for n, _, v in lans}
         traffic, now, found = self.traffic(), time.time(), []
-        for e in jout("ip", "-j", "neigh", "show") or []:
+        there = jout("ip", "-j", "neigh", "show") or []
+        if there:
+            macs = {(e.get("lladdr") or "").lower() for e in there}
+            self.seen = {m: t for m, t in self.seen.items() if m in macs}
+        for e in there:
             m, st = (e.get("lladdr") or "").lower(), e.get("state") or []
             if e.get("dev") not in vlans or not m or ":" in e.get("dst", ":") or "FAILED" in st:
                 continue
             if "STALE" not in st:
-                self.seen[m] = (self.seen.get(m, (now, now))[0], now)
+                first, last = self.seen.get(m, (now, now))
+                self.seen[m] = (first if now - last <= 600 else now, now)
             first, last = self.seen.setdefault(m, (now, now))
             if now - last > 600:
-                self.seen.pop(m, None)
-                continue
+                continue                # the kernel keeps such an entry for days, so it must not look new next time
             rx, tx = traffic.get(m, (0, 0))
             found.append({"mac": m, "ip": e["dst"], "vlan": vlans[e["dev"]], "age": int(now - last), "uptime": int(now - first),
                           "static": False, "rx_bytes": rx, "tx_bytes": tx, **({"hostname": names[m]} if names.get(m) else {})})

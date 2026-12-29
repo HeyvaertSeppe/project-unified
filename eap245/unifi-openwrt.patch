@@ -10112,7 +10112,7 @@ index 0000000..20abad8
 +</html>
 diff --git a/internal/webui/meshbest.go b/internal/webui/meshbest.go
 new file mode 100644
-index 0000000..198dc4e
+index 0000000..8f5fdd4
 --- /dev/null
 +++ b/internal/webui/meshbest.go
 @@ -0,0 +1,652 @@
@@ -10699,7 +10699,7 @@ index 0000000..198dc4e
 +// limit, all channels were as fast.
 +func (s *Server) nightly() {
 +	host := s.routerHost()
-+	if s.uci(autoKey) == "0" || s.picked() > 0 || host == "" || s.best.busy() || s.speed.state().Doing != "" {
++	if s.uci(autoKey) == "0" || s.picked() > 0 || host == "" || s.best.busy() || s.speed.state().Doing != "" || s.doing().What != "" { // an update needs the mesh as it is
 +		return
 +	}
 +	if way, _, _ := strings.Cut(s.read("/var/run/unifi-bridge"), " "); way != "air" {
@@ -11833,7 +11833,7 @@ index 0000000..add946b
 +}
 diff --git a/internal/webui/parentbest.go b/internal/webui/parentbest.go
 new file mode 100644
-index 0000000..99f65ef
+index 0000000..21644fb
 --- /dev/null
 +++ b/internal/webui/parentbest.go
 @@ -0,0 +1,376 @@
@@ -12178,8 +12178,8 @@ index 0000000..99f65ef
 +	for {
 +		time.Sleep(time.Minute)
 +		s.tendTry()
-+		if t := time.Now(); radar != t.YearDay() && t.Hour() == 2 && s.tendRadar() { // an hour before a bridge on the mesh measures
-+			radar = t.YearDay()
++		if day := time.Now().YearDay(); radar != day && s.hour() == "02" && s.tendRadar() { // an hour before a bridge on the mesh measures
++			radar = day
 +		}
 +		if s.uci("unifi-openwrt.main.bridge") == "1" {
 +			if day := time.Now().YearDay(); night != day && s.night() {
@@ -13984,10 +13984,10 @@ index 0000000..24b839f
 +}
 diff --git a/internal/webui/update.go b/internal/webui/update.go
 new file mode 100644
-index 0000000..f2d8d3e
+index 0000000..12ca794
 --- /dev/null
 +++ b/internal/webui/update.go
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,452 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -14355,6 +14355,12 @@ index 0000000..f2d8d3e
 +}
 +
 +// night: from 3 to 5, by the time zone that UniFi sets.
++// hour is that of the time zone that UniFi set. Go itself knows only UTC here, for there are no files of time zones.
++func (s *Server) hour() string {
++	b, _ := s.Run("date", "+%H")
++	return strings.TrimSpace(string(b))
++}
++
 +func (s *Server) night() bool {
 +	b, err := s.Run("date", "+%Y %H")
 +	f := strings.Fields(string(b))

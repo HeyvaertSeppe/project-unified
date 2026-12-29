@@ -132,6 +132,32 @@ class System:
             finally:
                 os.unlink(tmp)
 
+    def check_dns(self, files):
+        """dnsmasq stops at one wrong line, and then nobody gets an address. A line about one device or name is left out, and noted."""
+        p, notes, tmp = ETC + "dnsmasq.conf", [], self.path("/tmp/check-dnsmasq.conf")
+        os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        while p in files:
+            with open(tmp, "w") as f:
+                f.write(files[p])
+            try:
+                run(["/usr/sbin/dnsmasq", "--test", "-C", tmp], check=True, timeout=20)
+                break
+            except OSError:
+                break
+            except RuntimeError as exc:
+                why = re.search(r"dnsmasq: (.*)", str(exc))
+                if not why:                 # too slow, or killed: that says nothing about the file
+                    break
+                lines, m = files[p].split("\n"), re.search(r" at line (\d+) of ", why.group(1))
+                n = int(m.group(1)) - 1 if m else len(lines)
+                if len(notes) >= 50 or n >= len(lines) or not lines[n].startswith(("dhcp-host=", "dhcp-option=", "host-record=", "cname=", "address=", "server=", "nftset=")):
+                    raise ValueError("the settings for DHCP and DNS were refused: %s" % why.group(1).strip())
+                notes.append("DHCP and DNS: \"%s\" is left out: %s" % (lines.pop(n)[:120], why.group(1)[:m.start()].strip()))
+                files[p] = "\n".join(lines)
+            finally:
+                os.unlink(tmp)
+        return notes
+
     def dns_elements(self, sets):
         """What dnsmasq put into the sets so far, as nft commands, so that it outlives the reload."""
         out = ""
@@ -181,10 +207,16 @@ class Applier:
     def __init__(self, system):
         self.sys, self.before, self.extras = system, None, {}
 
-    def apply(self, cfg, ports, offload=True):
-        """Returns notes. Keeps the former files until confirm() or rollback()."""
+    def apply(self, cfg, ports, offload=True, new=False):
+        """Returns notes. Keeps the former files until confirm() or rollback(). new: not settings that were in use before, so they may be refused."""
         files, notes, extras = build(cfg, ports, offload)
         self.sys.check(files)
+        try:
+            notes += self.sys.check_dns(files)
+        except ValueError as exc:
+            if new:
+                raise
+            LOG.error("%s", exc)
         old = self.sys.snapshot()
         changed = {p for p in set(old) | set(files) if old.get(p) != files.get(p)}
         if self.before is None:

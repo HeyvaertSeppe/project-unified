@@ -1,8 +1,8 @@
 #!/bin/sh
 # A newer driver for the ath10k radios than OpenWrt has. The device always starts with OpenWrt's own one, and changes to this one
-# before the Wi-Fi goes on. So whatever is wrong with it, the next start works: after two starts that broke off it stays away, and
+# before the Wi-Fi goes on. So whatever is wrong with it, the next start works: after four starts that broke off it stays away, and
 # also when a radio is missing, its firmware keeps crashing, or the mesh is there only with the former one.
-#   driver.sh boot | new | old | status		"new" and "old" on a running device: the Wi-Fi is away for about half a minute
+#   driver.sh boot | stop | new | old | status		"new" and "old" on a running device: the Wi-Fi is away for about half a minute
 D=${D:-/usr/lib/wifi-driver}
 K=${K:-/lib/modules/$(uname -r)}
 MODS=${MODS:-"ath10k_core ath10k_pci"}	# in the order in which they go in
@@ -34,6 +34,10 @@ linked() {
 	local i
 	for i in $(ls /sys/class/net | grep 'sta0$'); do iw dev "$i" link 2>/dev/null | grep -q '^Connected' && return 0; done
 	return 1
+}
+meshed() {	# for two minutes: while the mesh changes its channel it is away for a moment
+	local n=0
+	until linked; do n=$((n + 1)); [ $n -le 10 ] || return 1; sleep $((WAIT / 25)); done
 }
 load() {	# folder; true when all radios are there again
 	local n=0 m over= back= want=$(echo "$before" | grep -c .)
@@ -92,15 +96,19 @@ watch() {	# a while later: is it as good as the former one?
 	[ "$(phys | grep -c .)" -ge "$(grep -c . $NOW.radios)" ] || { bad radio; return; }
 	[ $(($(crashes) - $1)) -lt 3 ] || { bad crashes; return; }
 	# An access point that hangs on the mesh, and does not have it: is it the driver?
-	if [ "$(uci -q get wireless.unifi_mesh)" = wifi-iface ] && [ ! -e /etc/init.d/gateway ] && ! linked; then
+	if [ "$(uci -q get wireless.unifi_mesh)" = wifi-iface ] && [ ! -e /etc/init.d/gateway ] && ! meshed; then
 		say "no mesh with the new driver: is there one with the former?"
 		change old || { lost; return; }
 		sleep $WAIT
-		if linked; then
-			[ -s $CAL ] && { bad mesh; return; }
-			mark bad mesh; say "yes, so that one stays"; return
-		fi
+		local with=
+		linked && with=1
 		change new || { bad radio; return; }
+		if [ -n "$with" ]; then		# the other side may just have come back: a restart of the router, a channel with radar
+			say "yes: is it there with the new one now?"
+			sleep $WAIT
+			[ "$(cat $NOW 2>/dev/null)" = new ] || return
+			meshed || { bad mesh; return; }
+		fi
 	fi
 	mark ok 0
 }
@@ -112,13 +120,14 @@ start() {	# at a start, or by hand
 	if [ "$1" = boot ]; then
 		[ "$w" = bad ] && return 0
 		[ "$w" = try ] || n=0
-		if [ "$n" -ge 2 ]; then
-			say "two starts broke off with the new driver"
+		if [ "$n" -ge 4 ]; then			# not two: somebody may pull the plug a few times
+			say "four starts broke off with the new driver"
 			[ -s $CAL ] || { mark bad starts; return 0; }
 			mv $CAL $CAL.bad; n=0	# it may be the data
 		fi
 	else n=0; fi
 	mark try $((n + 1))
+	[ "$(cat $S 2>/dev/null)" = "try $((n + 1)) $(id)" ] || { say "it cannot be written down that this is a try, so not now"; return 1; }
 	c=$(crashes)
 	change new; r=$?
 	[ $r = 2 ] && { rm -f $S; return 1; }
@@ -129,6 +138,7 @@ lock() { mkdir $NOW.lock 2>/dev/null || { say "busy"; exit 1; }; trap 'rmdir $NO
 how=$1
 case "$1" in
 boot) lock; start boot ;;
+stop) read -r w n i 2>/dev/null < $S; [ "$w" != try ] || mark try 0 ;;	# switched off as it should be: that start did not break off
 new) lock; start new ;;
 old) lock; mark bad choice; [ "$(cat $NOW 2>/dev/null)" != new ] || change old || lost ;;
 status) read -r w n i 2>/dev/null < $S; [ "$i" = "$(id)" ] || w= n=; fits || w=other; echo "$(cat $NOW 2>/dev/null || echo old) ${w:-none} ${n:-0} $([ -s $CAL ] && echo maker || echo openwrt)" ;;

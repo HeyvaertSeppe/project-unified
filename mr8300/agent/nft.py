@@ -257,7 +257,16 @@ class Firewall:
                         a, p = tr.get("address"), tr.get("port")
                         if a and family_of(a) not in fams:
                             continue
+                        if a and not fam:       # a rule for both: the address says which one it is
+                            ip = "ip" if family_of(a) == 4 else "ip6"
+                            cond += " meta nfproto ipv%d" % family_of(a)
                         to = address(a) if a else ""
+                        if p and t == "DNAT":
+                            old = (r.get("destination") or {}).get("port")
+                            if a and old and ports(old) == ports(p):
+                                p = None            # each port stays the same: with one here all of them would go to that
+                            elif len(ports(p)) > 1:
+                                raise Unknown("several ports that change to others")
                         if p:
                             if "l4proto" not in cond:
                                 cond += " meta l4proto { tcp, udp }"

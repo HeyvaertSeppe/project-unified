@@ -274,7 +274,7 @@ class Agent:
                 self.refuse(version, "The settings from UniFi are not in use, because they would cut off the UniFi server: %s. Everything keeps working with the former settings." % why, AGAIN)
                 LOG.error("%s", self.error)
                 return False
-            self.notes = self.applier.apply(whole, self.ports)
+            self.notes = self.applier.apply(whole, self.ports, new=True)
         except ValueError as exc:
             LOG.error("settings %s from UniFi are not used: %s", version, exc)
             self.refuse(version, "The settings from UniFi are not in use: %s." % str(exc).rstrip("."), AGAIN)
