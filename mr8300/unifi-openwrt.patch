@@ -5403,10 +5403,10 @@ index 0000000..31c66ef
 +	}
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
-index ded78e0..83e4ced 100644
+index 20abad8..84e1140 100644
 --- a/internal/webui/index.html
 +++ b/internal/webui/index.html
-@@ -376,8 +376,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
+@@ -379,8 +379,9 @@ const $=s=>document.querySelector(s), all=s=>document.querySelectorAll(s)
  const el=(t,text,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;return e}
  let st=null, page='overview', narrow=0, timer=0, sum='', product='Access point', ctouched=false
  
@@ -5417,7 +5417,7 @@ index ded78e0..83e4ced 100644
   if(data!==undefined){o.method='POST';o.body=JSON.stringify(data)}
   let r
   try{r=await fetch('/api/'+path,o)}catch(e){throw Error('The access point does not answer.')}
-@@ -599,15 +600,20 @@ $('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
+@@ -602,15 +603,20 @@ $('#sgo2').onclick=()=>measure({do:$('#sgo2').dataset.on?'stop':'start'})
  $('#sgo3').onclick=()=>measure({do:'start',to:'router'})
  
  // updates: what is going on may have been started in UniFi or by the clock
@@ -5441,7 +5441,7 @@ index ded78e0..83e4ced 100644
    'This is version '+u.version+'. '+(u.mode=='off'?'It stays on that version until you turn updates on in Settings, or install a file below.':u.error?'Looking for a newer one did not work: '+u.error+'.':u.checked.startsWith('2')?'There is no newer one (looked on '+day(u.checked)+').':'It looks for a newer one within some minutes.')
   $('#unews').hidden=!n;if(n)$('#unews').textContent='What is new: '+n.news
   if(!$('#umode').contains(document.activeElement)||!$('#umode').m.value)$('#umode').m.value=u.mode
-@@ -618,7 +624,7 @@ async function updates(u){
+@@ -621,7 +627,7 @@ async function updates(u){
   $('#uinstall').hidden=!n;$('#ulook').hidden=u.mode=='off';$('#uinstall').textContent=n?'Update to '+n.version:'Update'
   $('#uinstall').disabled=$('#ulook').disabled=$('#sgo').disabled=!!d.what
   clearTimeout(fast)
@@ -5450,7 +5450,7 @@ index ded78e0..83e4ced 100644
   if(d.what)fast=setTimeout(updates,1200)
  }
  $('#oshow').onclick=()=>show('firmware')
-@@ -739,7 +745,7 @@ $('#sgo').onclick=async()=>{
+@@ -747,7 +753,7 @@ $('#sgo').onclick=async()=>{
   $('#serr').hidden=true;$('#sgo').disabled=true
   try{await api('original',{});updates()}catch(e){$('#sgo').disabled=false;$('#serr').textContent=e.message;$('#serr').hidden=false}
  }
@@ -5459,7 +5459,7 @@ index ded78e0..83e4ced 100644
  
  // firmware
  const drop=$('#drop')
-@@ -779,7 +785,7 @@ $('#install').onclick=async()=>{
+@@ -787,7 +793,7 @@ $('#install').onclick=async()=>{
   }catch(e){bad(e.message)}
   $('#install').disabled=false
  }
@@ -5468,7 +5468,7 @@ index ded78e0..83e4ced 100644
   clearInterval(timer);reset()
   $('#wtitle').textContent=title;$('#wtext').textContent=text;$('#wait').hidden=false
   const t0=Date.now(),bar=$('#wbar i')
-@@ -789,6 +795,9 @@ function wait(title,text,secs,leave){
+@@ -797,6 +803,9 @@ function wait(title,text,secs,leave){
    bar.style.width=Math.min(100,100*s/secs)+'%'
    if(leave){if(s>secs){clearInterval(tick);$('#wtitle').textContent='It should be ready';$('#wbar').hidden=true}return}
    if(s<8)return

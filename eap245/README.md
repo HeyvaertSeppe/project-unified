@@ -152,6 +152,7 @@ An MR8300 offers its mesh on two radios: one for the channels 36 to 64, and one 
 - Channels 116 to 128 are left out: in Europe a radio must listen there for ten minutes first.
 - **A channel has a reason instead of a speed?** That is what went wrong there, after a second try. Up to 1.1.16 it only said *Failed*, and that also happened to good channels: the access point could go to the other radio in the middle of a measurement.
 - Does the kept channel fall away later, three times in an hour? Then it goes to the other radio by itself, and tries again after six hours.
+- **Choose the channel yourself** (from 1.1.19): in the same place, choose 36, 52 or 100 and press **Use this channel**. Your router changes with it, and the table shows how fast it is there. It then stays on it, also after a restart, and nothing is measured at night. When the channel does not work, the mesh goes back. **Find the best channel** or **Take any channel** ends it. (There is no channel 54 at this width: that block is 52 to 64.)
 - Do you want the channels of UniFi? On the page of the **router**: *Overview*, **Range**, **Keep the channels of UniFi**.
 - With an older router it compares the two channels of that moment. Before 1.1.12 this search could fail in Europe: it also asked for channel 144, which is not allowed there, and the radio then refused the whole search.
 

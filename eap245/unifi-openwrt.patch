@@ -9297,10 +9297,10 @@ index 0000000..6d35aa8
 +}
 diff --git a/internal/webui/index.html b/internal/webui/index.html
 new file mode 100644
-index 0000000..ded78e0
+index 0000000..20abad8
 --- /dev/null
 +++ b/internal/webui/index.html
-@@ -0,0 +1,801 @@
+@@ -0,0 +1,809 @@
 +<!doctype html>
 +<html lang="en">
 +<head>
@@ -9537,6 +9537,9 @@ index 0000000..ded78e0
 +      <p id="mbsaid" role="status"></p>
 +      <p class="note bad" id="mberr" role="alert" hidden></p>
 +      <div class="row"><button id="mbgo">Find the best channel</button><button class="quiet" id="mbauto" hidden>Take any channel</button><button class="quiet" id="mbnight"></button></div>
++      <label class="f" style="margin-top:16px">Or choose the channel yourself<select id="mbpick"><option value="36">36 (36 to 48)<option value="52">52 (52 to 64)<option value="100">100 (100 to 112)</select></label>
++      <p class="soft" style="margin-top:8px">Your router changes with it. It then stays there, and nothing is measured at night. On 52 and 100 the router listens for radar for a minute first, and has to leave when it hears any.</p>
++      <div class="row"><button class="quiet" id="mbset">Use this channel</button></div>
 +     </div>
 +     <div id="mchan" hidden>
 +      <h2>The mesh and your devices</h2>
@@ -9998,29 +10001,34 @@ index 0000000..ded78e0
 +  doing=l.doing;best.two=m.on&&(o.length>1||!!doing)
 +  $('#best').hidden=!m.on||!(o.length||doing)
 +  if(m.on&&(o.length||doing)){
-+   $('#mbtext').textContent='The button measures every channel that your router can use for the mesh, and keeps the fastest on both sides, also when UniFi has set another one. A channel that loses packets counts for less, for the internet is slower after each one. With a Linksys MR8300 before 1.0.19 it only compares the two channels of now. '+(m.night?'It also does this by itself, between 3 and 5 at night: once a week, after an update, or when the mesh has become slower.':'It does not do this by itself.')
++   $('#mbtext').textContent='The button measures every channel that your router can use for the mesh, and keeps the fastest on both sides, also when UniFi has set another one. A channel that loses packets counts for less, for the internet is slower after each one. With a Linksys MR8300 before 1.0.19 it only compares the two channels of now. '+(m.pick?'':m.night?'It also does this by itself, between 3 and 5 at night: once a week, after an update, or when the mesh has become slower.':'It does not do this by itself.')
 +   $('#mbsides').replaceChildren(...(did.length?did:o).map(x=>{const e=el('tr'),q=o.find(y=>y.channel==x.channel)||{},on=!doing&&q.group&&q.group==m.now;e.append(el('td',x.channel+(on?', in use':'')),el('td',x.allowed?Math.round(x.allowed):''),el('td',x.signal||q.signal||''));if(x.error){const f=el('td',x.error);f.colSpan=3;f.style.whiteSpace='normal';e.append(f)}else e.append(el('td',mb(x.down)),el('td',mb(x.up)),el('td',!x.sent?'':x.gone?(100*x.gone/x.sent).toFixed(3):'0'));e.firstChild.style.whiteSpace='normal';return e}))
++   const c=g=>(o.find(x=>x.group==g)||{}).channel||''
 +   if(!doing){
-+    const c=g=>(o.find(x=>x.group==g)||{}).channel||''
 +    $('#mbsaid').textContent=l.error?l.error:
-+     m.hold?'Channel '+c(m.want)+' did not work well, so it uses the other one now. It tries again in about '+Math.max(1,Math.round(m.hold/3600))+' hours.':
++     m.hold?'Channel '+(m.pick||c(m.want))+' did not work well, so it uses the other one now. It tries again in about '+Math.max(1,Math.round(m.hold/3600))+' hours.':
++     m.pick?'It keeps to channel '+m.pick+', because you chose it. If it falls away, the other radio of your router takes over by itself.':
 +     l.kept?'Channel '+(l.channel||c(l.kept))+' was the best one, and is kept. If it falls away, the other radio of your router takes over by itself.':
 +     m.want?'It keeps to channel '+c(m.want)+', because that one was the best. If it falls away, the other radio of your router takes over by itself.':
 +     o.length>1?'Now it takes one of the two by itself.':'Only one channel is heard at this moment. The button also looks for the others.'
 +   }else $('#mbsaid').textContent=doing+'\u2026 ('+l.percent+'%)'
-+   $('#mbgo').disabled=!!doing;$('#mbgo').textContent=m.want?'Measure them again':'Find the best channel'
++   $('#mbgo').disabled=!!doing;$('#mbgo').textContent=m.want&&!m.pick?'Measure them again':'Find the best channel'
 +   $('#mbauto').hidden=!m.want||!!doing
-+   $('#mbnight').hidden=!!doing;$('#mbnight').textContent=m.night?'Not by itself at night':'Also by itself at night';$('#mbnight').value=m.night?'never':'night'
++   $('#mbnight').hidden=!!doing||!!m.pick;$('#mbset').disabled=$('#mbpick').disabled=!!doing
++   if(!best.chose){const on=m.pick||c(m.now)||36;$('#mbpick').value=on<50?'36':on<70?'52':'100'}
++   $('#mbnight').textContent=m.night?'Not by itself at night':'Also by itself at night';$('#mbnight').value=m.night?'never':'night'
 +  }
 + }catch(e){doing=best.doing;if(doing)$('#mbsaid').textContent='No answer just now: the mesh is changing its channel\u2026'}
 + best.busy=false;best.doing=doing
 + clearTimeout(best.t);if(doing)best.t=setTimeout(best,2000)
 +}
-+for(const i of['#mbgo','#mbauto','#mbnight'])$(i).onclick=async e=>{
-+ const b=e.currentTarget,d={'#mbgo':'best','#mbauto':'auto'}[i]||b.value
++$('#mbpick').onchange=()=>{best.chose=true}
++for(const i of['#mbgo','#mbauto','#mbnight','#mbset'])$(i).onclick=async e=>{
++ const b=e.currentTarget,d={'#mbgo':'best','#mbauto':'auto','#mbset':'pick'}[i]||b.value,ch=+$('#mbpick').value
++ if(d=='pick'&&!confirm('Go to channel '+ch+'? It takes one to five minutes. Everything behind this access point has no connection for up to half a minute, once or twice, and the 5 GHz Wi-Fi of your router goes away for a minute or two. When the channel does not work, the mesh goes back.'))return
 + if(d=='best'&&!confirm('Measure all channels now? It takes three to ten minutes. Everything behind this access point has no connection for up to half a minute, some times. The 5 GHz Wi-Fi of your router goes away for a minute or two while it changes its channel.'))return
 + $('#mberr').hidden=true;b.disabled=true
-+ try{await api('meshbest',{do:d})}catch(x){$('#mberr').textContent=x.message;$('#mberr').hidden=false}
++ try{await api('meshbest',{do:d,channel:d=='pick'?ch:0});best.chose=false}catch(x){$('#mberr').textContent=x.message;$('#mberr').hidden=false}
 + b.disabled=false;best()
 +}
 +$('#ggo').onclick=async e=>{
@@ -10104,10 +10112,10 @@ index 0000000..ded78e0
 +</html>
 diff --git a/internal/webui/meshbest.go b/internal/webui/meshbest.go
 new file mode 100644
-index 0000000..823bdc5
+index 0000000..198dc4e
 --- /dev/null
 +++ b/internal/webui/meshbest.go
-@@ -0,0 +1,590 @@
+@@ -0,0 +1,652 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -10116,6 +10124,7 @@ index 0000000..823bdc5
 +	"cmp"
 +	"context"
 +	"encoding/json"
++	"errors"
 +	"fmt"
 +	"log"
 +	"math"
@@ -10236,7 +10245,7 @@ index 0000000..823bdc5
 +	x := s.best.r
 +	x.Sides = slices.Clone(x.Sides)
 +	s.best.mu.Unlock()
-+	out := map[string]any{"on": s.uci("unifi-openwrt.main.bridge") == "1", "want": s.uci(openwrt.GroupKey), "last": x, "night": s.uci(autoKey) != "0"}
++	out := map[string]any{"on": s.uci("unifi-openwrt.main.bridge") == "1", "want": s.uci(openwrt.GroupKey), "pick": s.picked(), "last": x, "night": s.uci(autoKey) != "0"}
 +	if out["on"] == true && x.Doing == "" {
 +		sides, now := s.meshSides()
 +		var found openwrt.Parents
@@ -10266,7 +10275,10 @@ index 0000000..823bdc5
 +}
 +
 +func (s *Server) meshBestDo(w http.ResponseWriter, r *http.Request) {
-+	var in struct{ Do string }
++	var in struct {
++		Do      string
++		Channel int // of "pick"
++	}
 +	if !body(w, r, &in) {
 +		return
 +	}
@@ -10283,14 +10295,21 @@ index 0000000..823bdc5
 +		}
 +		log.Printf("WEB: the channels of the mesh are measured in the night: %v", in.Do == "night")
 +	case "auto":
-+		if err := s.prefer(""); err != nil {
++		if err := cmpErr(s.prefer(""), s.setUCI(pickKey, "")); err != nil {
 +			log.Printf("WEB: channel of the mesh: %v", err)
 +			fail(w, http.StatusInternalServerError, "That did not work. See the log.")
 +			return
 +		}
 +		s.best.set(func(r *meshBest) { *r = meshBest{} })
 +		log.Printf("WEB: the mesh takes any channel of the router")
-+	case "best":
++	case "best", "pick":
++		pick := 0
++		if in.Do == "pick" {
++			if pick = in.Channel; openwrt.Group(pick) == "" {
++				fail(w, http.StatusBadRequest, "The mesh cannot use this channel.")
++				return
++			}
++		}
 +		s.mu.Lock()
 +		busy := s.lock != nil || s.flashing
 +		s.mu.Unlock()
@@ -10312,7 +10331,7 @@ index 0000000..823bdc5
 +			}
 +		})
 +		if ok {
-+			go s.findBest(host)
++			go s.findBest(host, pick)
 +		}
 +	default:
 +		fail(w, http.StatusBadRequest, "Unknown request.")
@@ -10323,8 +10342,8 @@ index 0000000..823bdc5
 +
 +// findBest measures the channel where it is and the other ones, and keeps the best. Between the two channels that
 +// the router offers now it goes by itself. For more of them it asks the router (meshchan.go), which
-+// changes the radio that is not in use by the mesh.
-+func (s *Server) findBest(host string) {
++// changes the radio that is not in use by the mesh. With pick it goes to that channel only, and keeps it when it works.
++func (s *Server) findBest(host string, pick int) {
 +	b := &s.best
 +	if b.step == 0 {
 +		b.step = time.Second
@@ -10362,7 +10381,7 @@ index 0000000..823bdc5
 +		}
 +		s.hearOn(iface, otherOf(now))
 +	}
-+	if len(sides) != 2 {
++	if len(sides) != 2 && (pick == 0 || len(sides) == 0) {
 +		sides = nil
 +		end(was, "Your router offers its mesh on one 5 GHz channel only, or the other one does not reach this far. Nothing has changed.")
 +		return
@@ -10386,10 +10405,18 @@ index 0000000..823bdc5
 +		section[r.Group] = r.Section
 +		narrow[r.Group] = r.Width > 0 && r.Width < 80 && slices.ContainsFunc(r.Options, func(o openwrt.ChannelOption) bool { return openwrt.SameBlock(o.Channel, r.Channel) })
 +		for _, o := range r.Options {
-+			if at[r.Group] > 0 && !openwrt.SameBlock(o.Channel, at[r.Group]) && o.DBm >= most-tooWeak {
++			if pick == 0 && at[r.Group] > 0 && !openwrt.SameBlock(o.Channel, at[r.Group]) && o.DBm >= most-tooWeak {
 +				sides = append(sides, meshSide{Group: r.Group, Channel: o.Channel, Allowed: o.DBm})
 +			}
 +		}
++	}
++	if pick > 0 {
++		x, why := pickOf(pick, sides, radios, err)
++		if sides = nil; why != "" {
++			end(was, why+" Nothing has changed.")
++			return
++		}
++		sides = []meshSide{x}
 +	}
 +	// the channel of now, the other radio, and then the rest of this one: so it changes the fewest times
 +	slices.SortStableFunc(sides, func(a, b meshSide) int {
@@ -10516,6 +10543,10 @@ index 0000000..823bdc5
 +		s.hearOn(iface, now)
 +		s.prefer(now)
 +		s.meshOn(ctx, now, 90)
++		if pick > 0 {
++			end(was, fmt.Sprintf("Channel %d did not work: %s So the mesh is on its former channel again.", pick, cmp.Or(sides[0].Error, "nothing came through.")))
++			return
++		}
 +		end(was, "None of the channels could be measured, so nothing has changed. Try again in some minutes.")
 +		return
 +	}
@@ -10535,7 +10566,7 @@ index 0000000..823bdc5
 +		if asked {
 +			s.askRouter(ctx, host, meshAsk{Do: "back"})
 +		}
-+		end(was, "Channel "+strconv.Itoa(w.Channel)+" was the best one, but it did not work any more: "+strings.ToLower(why[:1])+why[1:])
++		end(was, "Channel "+strconv.Itoa(w.Channel)+map[bool]string{true: " worked", false: " was the best one"}[pick > 0]+", but it did not work any more: "+strings.ToLower(why[:1])+why[1:])
 +		return
 +	}
 +	if len(radios) > 0 {
@@ -10545,17 +10576,56 @@ index 0000000..823bdc5
 +			return
 +		}
 +	}
-+	if err := s.setUCI(bestKey, fmt.Sprintf("%d %d %s", time.Now().Unix(), int(score(w)), s.Version())); err != nil {
++	if err := s.setUCI(pickKey, map[bool]string{true: strconv.Itoa(pick)}[pick > 0]); err != nil {
++		log.Printf("WEB: %v", err)
++	}
++	if pick > 0 {
++		log.Printf("WEB: channel %d for the mesh was chosen by hand", pick)
++	} else if err := s.setUCI(bestKey, fmt.Sprintf("%d %d %s", time.Now().Unix(), int(score(w)), s.Version())); err != nil {
 +		log.Printf("WEB: %v", err)
 +	}
 +	b.set(func(r *meshBest) { r.Channel = w.Channel })
 +	end(w.Group, "")
 +}
 +
++// picked: the channel that somebody chose on the page; 0 = none.
++func (s *Server) picked() int { n, _ := strconv.Atoi(s.uci(pickKey)); return n }
++
++// pickOf finds the chosen channel among what the router is on and what it could take, or says why that is not possible.
++func pickOf(pick int, sides []meshSide, radios []meshRadio, err error) (meshSide, string) {
++	for _, x := range sides {
++		if openwrt.SameBlock(x.Channel, pick) {
++			return x, ""
++		}
++	}
++	options := 0
++	for _, r := range radios {
++		options += len(r.Options)
++		for _, o := range r.Options {
++			if openwrt.SameBlock(o.Channel, pick) {
++				return meshSide{Group: r.Group, Channel: o.Channel, Allowed: o.DBm}, ""
++			}
++		}
++	}
++	var said no
++	switch {
++	case errors.Is(err, errOld):
++		return meshSide{}, "Your router cannot change its channel for the mesh yet. Update it first."
++	case errors.As(err, &said):
++		return meshSide{}, said.Error()
++	case err != nil:
++		return meshSide{}, "Your router did not answer. Try again in a minute."
++	case len(radios) > 0 && options == 0:
++		return meshSide{}, "Another access point on the mesh chose the channels of your router."
++	}
++	return meshSide{}, fmt.Sprintf("Your router cannot use channel %d now: the law of its country does not allow it, or it heard radar there in the last half hour.", pick)
++}
++
 +const (
 +	tooWeak  = 10                             // dB: a channel with so much less power than another one is not tried
 +	patience = 150                            // seconds until the data go over the mesh on another channel; mostly 50 are enough
 +	bestKey  = "unifi-openwrt.main.meshbest"  // when it was measured, how fast it was, and with which version
++	pickKey  = "unifi-openwrt.main.meshpick"  // the channel that somebody chose on the page: then nothing is measured in the night
 +	autoKey  = "unifi-openwrt.main.meshnight" // "0": not by itself in the night
 +)
 +
@@ -10629,7 +10699,7 @@ index 0000000..823bdc5
 +// limit, all channels were as fast.
 +func (s *Server) nightly() {
 +	host := s.routerHost()
-+	if s.uci(autoKey) == "0" || host == "" || s.best.busy() || s.speed.state().Doing != "" {
++	if s.uci(autoKey) == "0" || s.picked() > 0 || host == "" || s.best.busy() || s.speed.state().Doing != "" {
 +		return
 +	}
 +	if way, _, _ := strings.Cut(s.read("/var/run/unifi-bridge"), " "); way != "air" {
@@ -10653,7 +10723,7 @@ index 0000000..823bdc5
 +		}
 +	})
 +	if ok {
-+		s.findBest(host)
++		s.findBest(host, 0)
 +	}
 +}
 +
@@ -10700,7 +10770,7 @@ index 0000000..823bdc5
 +}
 diff --git a/internal/webui/meshbest_test.go b/internal/webui/meshbest_test.go
 new file mode 100644
-index 0000000..28b70f3
+index 0000000..eba2532
 --- /dev/null
 +++ b/internal/webui/meshbest_test.go
 @@ -0,0 +1,179 @@
@@ -10856,7 +10926,7 @@ index 0000000..28b70f3
 +		}
 +		return test(ctx, host)
 +	}
-+	s.findBest("http://192.168.1.1/speed/")
++	s.findBest("http://192.168.1.1/speed/", 0)
 +	if r := s.best.r; state() != "high high" || r.Kept != "high" || r.Channel != 104 || len(r.Sides) != 2 || r.Sides[0].Channel != 104 || r.Sides[0].Error+r.Sides[1].Error != "" || r.Sides[0].Down != 307 {
 +		t.Fatalf("%s %+v", state(), r)
 +	}
@@ -10865,7 +10935,7 @@ index 0000000..28b70f3
 +// One that does not connect is tried once more.
 +func TestMeshBestTriesTwice(t *testing.T) {
 +	s, state := bridgeFor(t, map[string][2]float64{"low": {219, 71}, "high": {307, 107}}, "high1")
-+	s.findBest("http://192.168.1.1/speed/")
++	s.findBest("http://192.168.1.1/speed/", 0)
 +	if r := s.best.r; state() != "high high" || r.Kept != "high" || r.Sides[1].Error != "" || r.Sides[1].Down != 307 {
 +		t.Fatalf("%s %+v", state(), r)
 +	}
@@ -10878,7 +10948,7 @@ index 0000000..28b70f3
 +		}
 +		return test(ctx, host)
 +	}
-+	s.findBest("http://192.168.1.1/speed/")
++	s.findBest("http://192.168.1.1/speed/", 0)
 +	if r := s.best.r; n != 3 || state() != "high high" || r.Sides[0].Error != "" || r.Sides[0].Down != 219 {
 +		t.Fatalf("%d %s %+v", n, state(), r)
 +	}
@@ -11365,10 +11435,10 @@ index 0000000..8165ed5
 +}
 diff --git a/internal/webui/meshchan_test.go b/internal/webui/meshchan_test.go
 new file mode 100644
-index 0000000..fc88922
+index 0000000..add946b
 --- /dev/null
 +++ b/internal/webui/meshchan_test.go
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,392 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +package webui
@@ -11377,6 +11447,7 @@ index 0000000..fc88922
 +	"context"
 +	"encoding/json"
 +	"fmt"
++	"io"
 +	"net/http"
 +	"net/http/httptest"
 +	"os"
@@ -11562,12 +11633,19 @@ index 0000000..fc88922
 +		deaf            int // a channel that the router does not come up on
 +		group, low, end string
 +		wide            int
++		pick            int
++		before          string // chosen by hand before
 +	}{
-+		{"another channel is the best", map[int]float64{40: 200, 104: 150, 52: 400}, 0, "low", "BE 52", "low 52", 0},
-+		{"the one of now", map[int]float64{40: 400, 104: 150, 52: 200}, 0, "low", "BE 40", "low 40", 0},
-+		{"the other radio, and the reserve is good too", map[int]float64{40: 200, 104: 450, 52: 300}, 0, "high", "BE 52", "high 104", 0},
-+		{"not heard", map[int]float64{40: 200, 104: 300, 52: 900}, 52, "high", "BE 40", "high 104", 0},
-+		{"UniFi has 40 MHz: the same channel, wider", map[int]float64{40: 400, 104: 150, 52: 200}, 0, "low", "BE 40", "low 40", 40},
++		{"another channel is the best", map[int]float64{40: 200, 104: 150, 52: 400}, 0, "low", "BE 52", "low 52", 0, 0, ""},
++		{"the one of now", map[int]float64{40: 400, 104: 150, 52: 200}, 0, "low", "BE 40", "low 40", 0, 0, ""},
++		{"the other radio, and the reserve is good too", map[int]float64{40: 200, 104: 450, 52: 300}, 0, "high", "BE 52", "high 104", 0, 0, ""},
++		{"not heard", map[int]float64{40: 200, 104: 300, 52: 900}, 52, "high", "BE 40", "high 104", 0, 0, ""},
++		{"UniFi has 40 MHz: the same channel, wider", map[int]float64{40: 400, 104: 150, 52: 200}, 0, "low", "BE 40", "low 40", 40, 0, ""},
++		{"by hand: the slowest one", map[int]float64{40: 200, 104: 300, 52: 90}, 0, "low", "BE 52", "low 52", 0, 52, ""},
++		{"by hand: the other radio", map[int]float64{40: 200, 104: 90, 52: 300}, 0, "high", "BE 40", "high 104", 0, 100, ""},
++		{"by hand: where it is", map[int]float64{40: 90, 104: 200, 52: 300}, 0, "low", "BE 40", "low 40", 0, 36, ""},
++		{"by hand: where it is, but wider", map[int]float64{40: 90, 104: 200, 52: 300}, 0, "low", "BE 40", "low 40", 40, 36, ""},
++		{"by hand before, and now the best", map[int]float64{40: 200, 104: 150, 52: 400}, 0, "low", "BE 52", "low 52", 0, 0, "36"},
 +	} {
 +		r := routerFor(t)
 +		r.low = c.wide
@@ -11583,8 +11661,16 @@ index 0000000..fc88922
 +			return ask(a)
 +		}
 +		bss := map[string]string{"low": "26:f5:a2:00:00:13", "high": "26:f5:a2:00:00:23"}
-+		run := s.Run
++		run, picked := s.Run, c.before
 +		s.Run = func(n string, a ...string) ([]byte, error) {
++			switch l := strings.Join(a, " "); {
++			case strings.HasPrefix(l, "set "+pickKey+"="):
++				picked = strings.TrimPrefix(l, "set "+pickKey+"=")
++			case l == "-q delete "+pickKey:
++				picked = ""
++			case l == "-q get "+pickKey:
++				return []byte(picked + "\n"), nil
++			}
 +			if len(a) > 2 && a[2] == "link" {
 +				g := strings.Fields(state())
 +				ch := r.channel(map[string]string{"low": "radio1", "high": "radio2"}[g[len(g)-1]], map[string]int{"low": 40, "high": 104}[g[len(g)-1]])
@@ -11607,11 +11693,14 @@ index 0000000..fc88922
 +			return c.speed[ch], c.speed[ch], ""
 +		}
 +		s.best.set(func(m *meshBest) { m.Doing = "x" })
-+		s.findBest("http://192.168.1.1/speed/")
++		s.findBest("http://192.168.1.1/speed/", c.pick)
 +		_, _, ch := s.meshLink()
 +		got := s.best.r
 +		if fmt.Sprintf("%s %d", got.Kept, ch) != c.end || got.Channel != ch || r.read(tryFile) != "" || !strings.HasPrefix(r.get(chanBy), "0c:80:63:00:00:20 ") {
 +			t.Errorf("%s: on %d, %+v, %v", c.name, ch, got, r.opt)
++		}
++		if n := s.picked(); n != c.pick || c.pick > 0 && len(got.Sides) != 1 {
++			t.Errorf("%s: chosen %d, %+v", c.name, n, got)
 +		}
 +		if c.wide > 0 && r.get(chanKey+"radio1") != "BE 40" {
 +			t.Errorf("%s: it stays at %d MHz: %v", c.name, c.wide, r.opt)
@@ -11619,6 +11708,50 @@ index 0000000..fc88922
 +		if low := fmt.Sprintf("BE %d", r.channel("radio1", 40)); low != c.low {
 +			t.Errorf("%s: the low radio is on %s, not %s", c.name, low, c.low)
 +		}
++	}
++}
++
++// A channel chosen by hand that cannot be used: it says why, and everything is as before.
++func TestMeshPickRefused(t *testing.T) {
++	for _, c := range []struct {
++		pick   int
++		radios []meshRadio
++		err    error
++		says   string
++	}{
++		{52, nil, errOld, "Update it first"},
++		{52, nil, no("The router keeps to the channels of UniFi."), "keeps to the channels of UniFi. Nothing has changed."},
++		{52, nil, io.EOF, "did not answer"},
++		{52, []meshRadio{{Section: "radio1", Group: "low", Channel: 36, Width: 80}}, nil, "Another access point"},
++		{149, []meshRadio{{Section: "radio1", Group: "low", Channel: 36, Width: 80, Options: []openwrt.ChannelOption{{Channel: 36, DBm: 23}}}}, nil, "cannot use channel 149"},
++	} {
++		s, state := bridgeFor(t, map[string][2]float64{"low": {219, 71}, "high": {307, 107}}, "")
++		s.best.ask = func(a meshAsk) ([]meshRadio, error) {
++			if a.Do != "list" {
++				t.Error(a.Do)
++			}
++			return c.radios, c.err
++		}
++		s.findBest("http://192.168.1.1/speed/", c.pick)
++		if r := s.best.r; !strings.Contains(r.Error, c.says) || r.Doing != "" || len(r.Sides) != 0 || state() != " low" {
++			t.Errorf("%s %+v", state(), r)
++		}
++	}
++	// with a router that cannot change, one of its two channels of now can still be chosen
++	s, state := bridgeFor(t, map[string][2]float64{"low": {219, 71}, "high": {307, 107}}, "")
++	if s.findBest("http://192.168.1.1/speed/", 100); state() != "high high" || s.best.r.Error != "" || s.best.r.Channel != 104 {
++		t.Errorf("%s %+v", state(), s.best.r)
++	}
++	// it does not come up there: back to where it was
++	s, state = bridgeFor(t, map[string][2]float64{"low": {219, 71}, "high": {307, 107}}, "high")
++	if s.findBest("http://192.168.1.1/speed/", 100); !strings.HasSuffix(state(), " low") || !strings.Contains(s.best.r.Error, "Channel 100 did not work: No connection there. So") {
++		t.Errorf("%s %+v", state(), s.best.r)
++	}
++	w := httptest.NewRecorder()
++	q := httptest.NewRequest("POST", "/api/meshbest", strings.NewReader(`{"do":"pick","channel":6}`))
++	q.Header.Set("Content-Type", "application/json")
++	if s.meshBestDo(w, q); w.Code != 400 {
++		t.Error(w.Code, w.Body)
 +	}
 +}
 +
